@@ -91,6 +91,17 @@
     <tr><td>Đĩa galaxy cháy trắng, mất dải màu</td><td>Shader dùng thẳng màu đỉnh dạng byte 0–255 không chia 255 → mọi kênh saturate về trắng; dải màu chưa từng hiển thị đúng từ Day 1</td><td>Đã sửa: chuẩn hoá màu, alpha 0,45, sprite 0,55×, tonemap Reinhard — kiểm chứng ở đủ 20.000 điểm: lõi trắng-xanh, giữa tím, viền magenta</td></tr>
   </table>
 
+  <h2>6. Các đường tích hợp với sản phẩm khác (2026-12-09)</h2>
+  <p>Bốn đường tích hợp đã được kiểm kê, chấm điểm (synergy 25 · improvement đo được 25 · năng lực mới 20 · công sức nghịch 15 · rủi ro nghịch 15), làm prototype và benchmark:</p>
+  <table>
+    <tr><th>Đường tích hợp</th><th class="num">Điểm</th><th>Số đo chính &amp; kết luận</th></tr>
+    <tr class="win"><td><b>rulite data-galaxy</b> — galaxy chạy bằng dữ liệu thật từ engine cột rulite (sản phẩm khác của AI Kit)</td><td class="num"><b>86</b></td><td><span class="tag">MẠNH — LÀM TIẾP</span> Prototype chạy engine thật: <code>group_by</code> 0,40 ms ở 200.000 dòng, 1,95 ms ở 1M dòng (kiểm chứng khớp tuyệt đối). Toàn pipeline dữ liệu 23,6 ms một lần so với 11,8 ms sinh thủ tục — chậm ~2 lần ở khâu dựng buffer, đổi lại galaxy mang dữ liệu thật: 22 cụm, kích thước ∝ số lượng, màu = giá trị trung bình. Kiến trúc rút ra từ số đo: chạy rulite ở backend/edge, chỉ ship aggregates ~2 KB xuống trang nên payload ≈ baseline; nhét engine vào trang tốn +75% gzip.</td></tr>
+    <tr><td><b>Widget nhúng</b> cho web (LumiLink FE, landing page)</td><td class="num">77</td><td>Web component 2.108 B + snippet iframe 134 B; mỗi instance tốn đúng payload bản standalone (~184 KB gzip), nhúng dưới màn hình đầu = 0 B cho tới khi cuộn gần tới (lazy). Chi phí FPS khi nhúng: chưa đo được trong môi trường này, ghi rõ chưa đo thay vì đoán.</td></tr>
+    <tr><td><b>AI Kit Studio component</b> — đóng gói cho catalog publish-to-market</td><td class="num">72</td><td>Package local xong (manifest + props, gồm prop <code>data</code> nhận kết quả group_by của rulite, và seam dynamic-MCP để app truyền dữ liệu của chính nó vào). Publish chờ cổng catalog #7897 cần tối thiểu 5 public skills — việc phía owner.</td></tr>
+    <tr><td><b>Nội dung glTF/Three.js → macroquad</b></td><td class="num">27</td><td><span class="tag">YẾU — KHÔNG LÀM</span> macroquad 0.4.16 không có glTF loader, scene graph, skinning hay PBR; tự viết loader là xây lại đúng phần Bevy đã có. Khớp trigger đã ghi từ đầu: cần PBR/glTF/animation xương thì chuyển Bevy/wgpu.</td></tr>
+  </table>
+  <p>Thứ tự làm tiếp đề xuất: (a) thêm data mode vào bản macroquad, ăn aggregates JSON theo contract prop <code>data</code>; (b) publish bản nhúng khi cổng catalog mở; (c) glTF để cho trigger Bevy.</p>
+
   <p class="sub" style="margin-top:42px">Mã nguồn demo: thư mục <code>nebula-src/</code> trong <a href="https://github.com/AIKitLLC/nebula-wasm">repo GitHub</a> · Bản wasm hiện tại: 533.798 B raw / 173.199 B gzip · Trang này là tài liệu sống, cập nhật cùng mỗi quyết định kỹ thuật có chấm điểm.</p>
 </main>
 </body>
