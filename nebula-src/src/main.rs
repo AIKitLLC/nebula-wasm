@@ -158,11 +158,20 @@ fn build_chunks(points: &[GalaxyPoint]) -> Vec<Mesh> {
         .collect()
 }
 
-fn window_conf() -> Conf {
-    Conf {
-        window_title: "NEBULA".to_owned(),
-        window_width: 1280,
-        window_height: 720,
+fn window_conf() -> macroquad::conf::Conf {
+    macroquad::conf::Conf {
+        miniquad_conf: macroquad::miniquad::conf::Conf {
+            window_title: "NEBULA".to_owned(),
+            window_width: 1280,
+            window_height: 720,
+            ..Default::default()
+        },
+        // Option A (Tony, 2026-12-09): macroquad's default per-drawcall cap
+        // (10k verts / 5k indices) clamped each 3k-point chunk (12k / 18k),
+        // silently dropping ~71% of the galaxy. 80k/120k fits a chunk — and
+        // even all 20k points in one draw call — with headroom.
+        draw_call_vertex_capacity: 80_000,
+        draw_call_index_capacity: 120_000,
         ..Default::default()
     }
 }
