@@ -28,7 +28,11 @@ void main() {
     vec3 p = position;
     p.xz = mat2(c, -s, s, c) * p.xz;
     gl_Position = Projection * Model * vec4(p, 1.0);
-    color = color0;
+    // macroquad passes color0 as bytes 0..255 (VertexFormat::Byte4) --
+    // its own shaders divide by 255. Without that, every channel
+    // saturates to 1.0 and the whole galaxy renders white (this was why
+    // the color ramp never showed, even before the brightness tuning).
+    color = color0 / 255.0;
     uv = texcoord;
     phase = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453);
 }
@@ -78,6 +82,10 @@ void main() {
     col.b = texture2D(Texture, uv - off).b;
     // vignette
     col *= 1.0 - 0.55 * smoothstep(0.15, 0.85, r2);
+    // Reinhard rolloff: additive point overlap saturates the core; this
+    // keeps bright areas in hue instead of clipping to white. Exposure
+    // 1.5x lifts mid-tones back up after the rolloff (still capped at 1).
+    col = (col * 1.5) / (1.0 + col * 1.5);
     // film grain
     col += (rnd(uv * (1.0 + fract(u_time))) - 0.5) * 0.045;
     gl_FragColor = vec4(col, 1.0);
@@ -108,14 +116,23 @@ fn generate_points() -> Vec<GalaxyPoint> {
             // gaussian-ish thickness via sum of two uniforms
             let thick = (rand01(&mut rng) + rand01(&mut rng) - 1.0) * 0.9 * (1.0 - t * 0.75);
             let center = vec3(r * a.cos(), thick, r * a.sin());
-            let size = 0.07 + 0.20 * (1.0 - t) * (0.4 + 0.6 * rand01(&mut rng));
+            // Brightness tuning (2026-12-09, after Option A): with additive
+            // blending, alpha 0.9 + large sprites burned the disk white once
+            // all 20k points drew. Native check at alpha 0.38 / size 0.7x
+            // still showed a near-white disk (lit pixels ~198/255), so:
+            // alpha 0.12, sprites ~0.55x, plus a Reinhard rolloff in the
+            // post pass so dense-core overlap keeps its hue instead of
+            // clipping to white. Correction: the /255 fix also unmasked
+            // alpha (byte 31 had been clamping to 1.0), so the true working
+            // alpha is 0.45 -- the earlier 0.12 was far too dim.
+            let size = 0.04 + 0.11 * (1.0 - t) * (0.4 + 0.6 * rand01(&mut rng));
             // colour ramp: white-blue core -> violet -> magenta edge
             let color = if t < 0.5 {
                 let k = t * 2.0;
-                Color::new(0.92 - 0.25 * k, 0.95 - 0.45 * k, 1.0, 0.9)
+                Color::new(0.92 - 0.25 * k, 0.95 - 0.45 * k, 1.0, 0.45)
             } else {
                 let k = (t - 0.5) * 2.0;
-                Color::new(0.67 + 0.33 * k, 0.50 - 0.28 * k, 1.0 - 0.25 * k, 0.9)
+                Color::new(0.67 + 0.33 * k, 0.50 - 0.28 * k, 1.0 - 0.25 * k, 0.45)
             };
             GalaxyPoint { center, size, color }
         })
