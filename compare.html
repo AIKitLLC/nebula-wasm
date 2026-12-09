@@ -62,6 +62,17 @@
     <tr><td>Điểm</td><td>59,4</td><td><b>63,2</b> — vẫn dưới three-d, không đổi thứ hạng, macroquad giữ nguyên vị trí đã khóa</td></tr>
   </table>
 
+  <h3>Spike convert một demo Three.js thật sang threers (2026-12-09)</h3>
+  <p>Lấy đúng mẫu example chính chủ <code>webgl_buffergeometry_custom_attributes_particles</code> (three@0.187.0, 20.000 điểm, ShaderMaterial cho size/màu theo điểm) và convert sang threers theo đúng đường người dùng thật — chạy cùng code JS trên shim <code>THREE.*</code>:</p>
+  <table>
+    <tr><th>Tiêu chí</th><th>Three.js 0.187.0</th><th>threers</th></tr>
+    <tr><td>Payload trình duyệt phải tải</td><td><b>537.631 B raw / 133.752 B gzip</b></td><td>7.652.730 B raw / 1.898.279 B gzip — <b>nặng hơn 14,2 lần</b></td></tr>
+    <tr><td>FPS (20.000 điểm)</td><td colspan="2">Chưa đo được cho cả hai phía: Chromium trên máy đo bị chặn khởi động bởi chính sách WebGL; harness đo (tự ghi FPS vào tiêu đề trang) đã để sẵn cho máy nào mở được Chrome. Không có số thì không kết luận.</td></tr>
+    <tr><td>Convert có “siêu nhanh”?</td><td>—</td><td><b>Không.</b> Gói npm <code>@threers/threers@0.0.12</code> hỏng ngay khi mở hộp: thiếu hẳn file wasm mà shim import vào, phải tự build wasm từ crate Rust (5 phút 42 giây) rồi vendor tay; cộng thêm xung đột peer <code>three</code> và lỗi link do thiếu feature audio — riêng việc làm cho gói chạy được đã tốn ~1 giờ. Sau đó phần app code convert nhẹ thật (4 điểm sửa, ~30 dòng), <b>trừ lớp material là phải viết lại</b>: shim chỉ nhận WGSL, GLSL custom (<code>gl_PointSize</code>, <code>gl_FragColor</code>…) không mang sang được.</td></tr>
+    <tr><td>Performance có “siêu nhanh”?</td><td>—</td><td><b>Chưa có bằng chứng.</b> Chi phí đo được duy nhất (payload) thì threers thua 14,2 lần; FPS chưa đo được; trần Rust/wgpu vẫn là claim. Khâu dựng scene của bản convert chạy sạch 11/11 bước kiểm tra trong Node, nhưng chưa render ra frame nào để đối chiếu hình ảnh.</td></tr>
+  </table>
+  <p>Kết luận giữ nguyên: threers <b>63,2 điểm, watch-only</b>. App chỉ dùng material có sẵn thì convert nhẹ; app có GLSL custom thì phải viết lại material.</p>
+
   <h2>4. So sánh phương án xử lý lỗi drawcall (2026-12-09)</h2>
   <p>Demo thật gặp lỗi: macroquad mặc định giới hạn mỗi draw call ở 10.000 đỉnh / 5.000 chỉ số, trong khi mỗi chunk galaxy là 12.000 / 18.000 — phần vượt bị cắt thầm lặng, chỉ ~29% số điểm được vẽ. Bốn phương án đã được chấm điểm (triệt để 25 · ít rủi ro 20 · hiệu năng/trần mở rộng 20 · giữ chất lượng hình 15 · tốc độ ship 10 · dễ bảo trì 10):</p>
   <table>
