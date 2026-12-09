@@ -1,0 +1,32 @@
+{
+ "title": "NEBULA Player",
+ "clip": "ffmpeg testsrc2 (synthetic, rights-free)",
+ "fps": 20,
+ "frames": 160,
+ "width": 256,
+ "height": 144,
+ "duration": 8,
+ "format": "RGB565 frames stored as f64 columns in rulite; segments exported via point() queries",
+ "brightness": [
+  118.33861897786458,
+  118.58656684027778,
+  118.7928493923611,
+  118.61976589626737,
+  118.00224880642361,
+  118.78002251519098,
+  118.80802815755209,
+  119.31033257378472
+ ],
+ "sizes": {
+  "mp4_bytes": 255715,
+  "raw_rgb_bytes": 17694720,
+  "rulite_db_bytes": 235929640,
+  "segment_bytes_each": 1474576,
+  "segments_total_bytes": 11796608
+ },
+ "queries_ms": {
+  "frame_fetch_median": 10.42,
+  "group_by_brightness_median": 39.01,
+  "engine_load": 2092
+ }
+}

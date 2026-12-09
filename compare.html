@@ -114,7 +114,27 @@
   </table>
   <p><b>Cách đọc galaxy này:</b> mỗi điểm là một bộ phim, mỗi cụm là một thể loại chính (23 cụm — lớn nhất: Comedy 5.081 phim, Action 4.465, Drama 4.292). Kích thước điểm tỉ lệ với log số votes (độ nổi tiếng); màu theo rating trên cùng dải màu của NEBULA: rating cao → trắng-xanh, thấp dần → tím → magenta (Documentary có rating trung bình cao nhất 7,34; Horror thấp nhất trong các thể loại lớn, 5,64). Bán kính cụm ∝ căn bậc hai số phim. Bản macroquad tự nhận diện: có <code>points.bin</code> cạnh trang thì vẽ dữ liệu phim, không có thì quay về galaxy thủ tục — demo chính không đổi hành vi. Đã kiểm chứng native (Xvfb): ảnh chụp hiện rõ 23 cụm tách biệt, overlay “NEBULA x Movies · 20000 points”; chạy không có points.bin thì fallback về xoắn ốc thủ tục như cũ.</p>
 
-  <p class="sub" style="margin-top:42px">Mã nguồn demo: thư mục <code>nebula-src/</code> trong <a href="https://github.com/AIKitLLC/nebula-wasm">repo GitHub</a> · Bản wasm hiện tại: 543.296 B raw · Trang này là tài liệu sống, cập nhật cùng mỗi quyết định kỹ thuật có chấm điểm.</p>
+  <h2>8. NEBULA Player — video lưu trong rulite, phát bằng macroquad (2026-12-09)</h2>
+  <p>Bước tiếp theo của cùng một ý tưởng: <a href="video/"><b>NEBULA Player</b></a>. Một clip tổng hợp bằng ffmpeg (<code>testsrc2</code>, có timecode chạy trên hình để kiểm chứng bằng mắt) được giải mã thành frame thô, và <b>từng pixel trở thành một dòng trong database rulite</b>: 160 frame × 36.864 pixel = <b>5.898.240 dòng</b>, 5 cột f64 (khoá pixel, chỉ số frame, giây, màu RGB565 đóng gói, độ sáng). Database được lưu bền bằng chính định dạng file cột gốc của rulite (<code>write_col</code>: 8 byte số dòng + f64 LE). Player không đọc file video nào: nó <b>truy vấn frame ra khỏi database</b> — mỗi frame là 36.864 lượt truy vấn điểm (<code>point()</code>) theo khoá, qua PK index; thanh seek chính là bằng chứng truy cập ngẫu nhiên. Các segment 1 giây (<code>seg_NN.bin</code>) mà trang tải về đều được export từ chính những truy vấn đó.</p>
+  <table>
+    <tr><th>Benchmark truy vấn (Node, median ≥15 lần chạy, engine WASM thật)</th><th class="num">Giá trị</th></tr>
+    <tr><td>Lấy 1 frame đầy đủ = 36.864 <code>point()</code> qua PK index</td><td class="num"><b>10,42 ms/frame</b> (đơn lẻ: 1,7 µs/lượt)</td></tr>
+    <tr><td><code>filter_count_sum</code> với điều kiện <code>frame_idx = 42</code></td><td>count và sum khớp <b>tuyệt đối</b> với bản đối chiếu</td></tr>
+    <tr><td><code>group_by</code> độ sáng trung bình theo giây (5,9 triệu dòng) → dữ liệu biểu đồ trong player</td><td class="num">39,01 ms</td></tr>
+    <tr><td>Build PK index trên 5.898.240 dòng</td><td class="num">364 ms</td></tr>
+    <tr><td>Export cả 8 segment từ truy vấn (5.898.240 lượt <code>point()</code>)</td><td class="num">3,4 giây</td></tr>
+    <tr><td>Kiểm chứng segment export so với bản convert ffmpeg→RGB565 độc lập</td><td><b>khớp từng byte, 8/8 segment</b></td></tr>
+  </table>
+  <table>
+    <tr><th>Kích thước lưu trữ — cùng một clip 8 giây, 256×144, 20 fps</th><th class="num">Bytes</th><th class="num">So với MP4</th></tr>
+    <tr><td>MP4 (H.264, CRF 18) — định dạng nén chuyên dụng</td><td class="num">255.715</td><td class="num">1×</td></tr>
+    <tr><td>Frame thô RGB24 (chưa nén, chưa đóng gói)</td><td class="num">17.694.720</td><td class="num">69×</td></tr>
+    <tr><td>Segment RGB565 mà player tải (8 × 1.474.576 B)</td><td class="num">11.796.608</td><td class="num">46×</td></tr>
+    <tr><td><b>Database rulite trên đĩa</b> (5 file .col × 47.185.928 B)</td><td class="num">235.929.640</td><td class="num">923×</td></tr>
+  </table>
+  <p class="note"><b>Nói thẳng về giới hạn:</b> đây là <b>database frame truy cập ngẫu nhiên</b>, không phải đối thủ nén của MP4 — lưu mọi pixel dưới dạng số f64 tốn gấp 923 lần MP4 là cái giá của việc mọi frame (và từng pixel) đều truy vấn được như dữ liệu. Giá trị của nó nằm ở chỗ video trở thành dữ liệu có thể query: seek tới frame bất kỳ trong ~10 ms, thống kê theo frame/giây bằng <code>group_by</code>, và cùng một engine phục vụ cả phân tích lẫn phát hình. Player (chế độ mới trong cùng bản macroquad, +52.691 B wasm) tự prefetch segment kế tiếp trong lúc phát, hiện overlay “query: frames a–b” mỗi lần lấy segment, và có biểu đồ độ sáng/giây từ chính truy vấn <code>group_by</code> ở trên. Đã kiểm chứng native (Xvfb) trước khi ship: ảnh chụp giữa chừng hiện timecode 00:00:02.000 của clip, ảnh sau seek hiện 00:00:07.300 — hai nội dung khác nhau, seek chạy thật; bản galaxy fallback không đổi.</p>
+
+  <p class="sub" style="margin-top:42px">Mã nguồn demo: thư mục <code>nebula-src/</code> trong <a href="https://github.com/AIKitLLC/nebula-wasm">repo GitHub</a> · Bản wasm hiện tại: 595.987 B raw · Trang này là tài liệu sống, cập nhật cùng mỗi quyết định kỹ thuật có chấm điểm.</p>
 </main>
 </body>
 </html>
