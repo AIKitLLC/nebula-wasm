@@ -145,6 +145,42 @@ fn generate_points() -> Vec<GalaxyPoint> {
     pts
 }
 
+// Data mode (NEBULA x Movies): points.bin is a flat buffer of GalaxyPoint
+// records, 8 x f32 little-endian each -- xyz, size, rgba -- produced
+// offline from a real dataset aggregated by the rulite engine
+// (see ../movies/build_movies.mjs). Returns None on any inconsistency so
+// the caller falls back to the procedural galaxy.
+fn parse_points_bin(bytes: &[u8]) -> Option<Vec<GalaxyPoint>> {
+    if bytes.len() < 32 || bytes.len() % 32 != 0 {
+        return None;
+    }
+    let count = bytes.len() / 32;
+    if count == 0 || count > 1_000_000 {
+        return None;
+    }
+    let mut pts = Vec::with_capacity(count);
+    for rec in bytes.chunks_exact(32) {
+        let f = |i: usize| f32::from_le_bytes(rec[i * 4..i * 4 + 4].try_into().unwrap());
+        let (x, y, z, size) = (f(0), f(1), f(2), f(3));
+        let color = Color::new(f(4), f(5), f(6), f(7));
+        // sanity ranges matching what the generator emits; also guards
+        // against a web 404 body ever being parsed as points
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            return None;
+        }
+        if !(0.01..=1.0).contains(&size)
+            || !(0.0..=1.05).contains(&color.r)
+            || !(0.0..=1.05).contains(&color.g)
+            || !(0.0..=1.05).contains(&color.b)
+            || !(0.0..=1.0).contains(&color.a)
+        {
+            return None;
+        }
+        pts.push(GalaxyPoint { center: vec3(x, y, z), size, color });
+    }
+    Some(pts)
+}
+
 fn build_chunks(points: &[GalaxyPoint]) -> Vec<Mesh> {
     points
         .chunks(CHUNK_POINTS)
@@ -225,7 +261,16 @@ async fn main() {
     )
     .expect("post material");
 
-    let points = generate_points();
+    // Data mode: if a points.bin sits next to the page/binary, render the
+    // dataset it encodes (NEBULA x Movies); otherwise the procedural galaxy.
+    let (points, data_mode) = match macroquad::file::load_file("points.bin").await {
+        Ok(bytes) => match parse_points_bin(&bytes) {
+            Some(pts) => (pts, true),
+            None => (generate_points(), false),
+        },
+        Err(_) => (generate_points(), false),
+    };
+    let total_points = points.len();
     let chunks = build_chunks(&points);
 
     // camera orbit state (damped)
@@ -327,7 +372,7 @@ async fn main() {
             low_fps_time = 0.0;
             high_fps_time = 0.0;
         }
-        let active_points = QUALITY_LEVELS[quality];
+        let active_points = QUALITY_LEVELS[quality].min(total_points);
         let active_chunks = active_points.div_ceil(CHUNK_POINTS);
 
         // ---- render scene to target, then post pass to screen ----
@@ -379,7 +424,7 @@ async fn main() {
         gl_use_default_material();
 
         if show_debug {
-            draw_text("NEBULA v0", 18.0, 30.0, 26.0, WHITE);
+            draw_text(if data_mode { "NEBULA x Movies" } else { "NEBULA v0" }, 18.0, 30.0, 26.0, WHITE);
             draw_text(
                 &format!("FPS {} · {} points · drag orbit · wheel zoom · dbl-click reset · Space pause", fps as i32, active_points),
                 18.0,

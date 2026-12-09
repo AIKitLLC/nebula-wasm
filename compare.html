@@ -102,7 +102,19 @@
   </table>
   <p>Thứ tự làm tiếp đề xuất: (a) thêm data mode vào bản macroquad, ăn aggregates JSON theo contract prop <code>data</code>; (b) publish bản nhúng khi cổng catalog mở; (c) glTF để cho trigger Bevy.</p>
 
-  <p class="sub" style="margin-top:42px">Mã nguồn demo: thư mục <code>nebula-src/</code> trong <a href="https://github.com/AIKitLLC/nebula-wasm">repo GitHub</a> · Bản wasm hiện tại: 533.798 B raw / 173.199 B gzip · Trang này là tài liệu sống, cập nhật cùng mỗi quyết định kỹ thuật có chấm điểm.</p>
+  <h2>7. NEBULA × Movies — bản production của đường data-galaxy (2026-12-09)</h2>
+  <p>Đường số 1 ở mục 6 đã thành sản phẩm thật: <a href="movies/"><b>NEBULA × Movies</b></a>. Dataset là dữ liệu phim thật từ IMDb Non-Commercial Datasets (<code>title.basics</code> + <code>title.ratings</code>): 763.079 phim, join với ratings còn 353.242 phim có điểm, lấy <b>top 20.000 theo số votes</b> (từ 4.732 đến 3.272.076 votes — đứng đầu là The Shawshank Redemption). Các cột số (thể loại chính mã hoá số, năm, thời lượng, rating, votes) được nạp vào engine <b>rulite WASM thật</b>; tiêu đề phim là chữ nên nằm ở file sidecar riêng, engine chỉ giữ số.</p>
+  <table>
+    <tr><th>Số đo rulite trên dataset này</th><th class="num">Giá trị</th></tr>
+    <tr><td><code>group_by</code> theo thể loại, tổng rating (median 15 lần chạy, 20.000 dòng)</td><td class="num">0,143 ms</td></tr>
+    <tr><td><code>group_by</code> theo thể loại, tổng votes</td><td class="num">0,130 ms</td></tr>
+    <tr><td>Kiểm chứng so với bản tính JS độc lập</td><td>count khớp tuyệt đối; tổng lệch tương đối tối đa <b>0</b> (khớp từng bit)</td></tr>
+    <tr><td><code>points.bin</code> (20.000 điểm × 8 float: xyz, size, rgba)</td><td class="num">640.000 B</td></tr>
+    <tr><td>Bản wasm có data mode</td><td class="num">543.296 B raw (+9.498 B so với bản thủ tục)</td></tr>
+  </table>
+  <p><b>Cách đọc galaxy này:</b> mỗi điểm là một bộ phim, mỗi cụm là một thể loại chính (23 cụm — lớn nhất: Comedy 5.081 phim, Action 4.465, Drama 4.292). Kích thước điểm tỉ lệ với log số votes (độ nổi tiếng); màu theo rating trên cùng dải màu của NEBULA: rating cao → trắng-xanh, thấp dần → tím → magenta (Documentary có rating trung bình cao nhất 7,34; Horror thấp nhất trong các thể loại lớn, 5,64). Bán kính cụm ∝ căn bậc hai số phim. Bản macroquad tự nhận diện: có <code>points.bin</code> cạnh trang thì vẽ dữ liệu phim, không có thì quay về galaxy thủ tục — demo chính không đổi hành vi. Đã kiểm chứng native (Xvfb): ảnh chụp hiện rõ 23 cụm tách biệt, overlay “NEBULA x Movies · 20000 points”; chạy không có points.bin thì fallback về xoắn ốc thủ tục như cũ.</p>
+
+  <p class="sub" style="margin-top:42px">Mã nguồn demo: thư mục <code>nebula-src/</code> trong <a href="https://github.com/AIKitLLC/nebula-wasm">repo GitHub</a> · Bản wasm hiện tại: 543.296 B raw · Trang này là tài liệu sống, cập nhật cùng mỗi quyết định kỹ thuật có chấm điểm.</p>
 </main>
 </body>
 </html>

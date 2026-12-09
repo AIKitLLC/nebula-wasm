@@ -1,0 +1,466 @@
+{
+ "dataset": {
+  "source": "IMDb non-commercial datasets — title.basics + title.ratings",
+  "filter": "titleType=movie, joined with ratings, top 20000 by numVotes",
+  "ratedMoviesTotal": 353242,
+  "points": 20000,
+  "ratingRange": [
+   1,
+   9.8
+  ],
+  "votesRange": [
+   4732,
+   3272076
+  ]
+ },
+ "rulite": {
+  "engine": "rulite WASM (rul-sqlite pkg-node), Engine.group_by over genre",
+  "rows": 20000,
+  "groupByRatingMedianMs": 0.143,
+  "groupByVotesMedianMs": 0.13,
+  "countsExact": true,
+  "maxRelativeSumError": 0
+ },
+ "genres": [
+  {
+   "name": "Comedy",
+   "count": 5081,
+   "meanRating": 6.4,
+   "meanVotes": 42080,
+   "center": [
+    1.3,
+    0
+   ],
+   "radius": 1.71,
+   "colour": [
+    0.727,
+    0.603,
+    1
+   ]
+  },
+  {
+   "name": "Action",
+   "count": 4465,
+   "meanRating": 6.22,
+   "meanVotes": 85734,
+   "center": [
+    -1.66,
+    1.52
+   ],
+   "radius": 1.64,
+   "colour": [
+    0.717,
+    0.584,
+    1
+   ]
+  },
+  {
+   "name": "Drama",
+   "count": 4292,
+   "meanRating": 6.75,
+   "meanVotes": 47437,
+   "center": [
+    0.25,
+    -2.89
+   ],
+   "radius": 1.62,
+   "colour": [
+    0.747,
+    0.639,
+    1
+   ]
+  },
+  {
+   "name": "Crime",
+   "count": 1709,
+   "meanRating": 6.73,
+   "meanVotes": 65545,
+   "center": [
+    2.09,
+    2.72
+   ],
+   "radius": 1.22,
+   "colour": [
+    0.746,
+    0.636,
+    1
+   ]
+  },
+  {
+   "name": "Adventure",
+   "count": 1419,
+   "meanRating": 6.51,
+   "meanVotes": 100566,
+   "center": [
+    -3.83,
+    -0.68
+   ],
+   "radius": 1.16,
+   "colour": [
+    0.733,
+    0.614,
+    1
+   ]
+  },
+  {
+   "name": "Biography",
+   "count": 1133,
+   "meanRating": 7.03,
+   "meanVotes": 60827,
+   "center": [
+    3.63,
+    -2.31
+   ],
+   "radius": 1.1,
+   "colour": [
+    0.763,
+    0.667,
+    1
+   ]
+  },
+  {
+   "name": "Horror",
+   "count": 1101,
+   "meanRating": 5.64,
+   "meanVotes": 49437,
+   "center": [
+    -1.21,
+    4.52
+   ],
+   "radius": 1.09,
+   "colour": [
+    0.684,
+    0.525,
+    1
+   ]
+  },
+  {
+   "name": "Documentary",
+   "count": 346,
+   "meanRating": 7.34,
+   "meanVotes": 14140,
+   "center": [
+    -2.32,
+    -4.46
+   ],
+   "radius": 0.85,
+   "colour": [
+    0.78,
+    0.699,
+    1
+   ]
+  },
+  {
+   "name": "Animation",
+   "count": 149,
+   "meanRating": 7.13,
+   "meanVotes": 52316,
+   "center": [
+    5.03,
+    1.84
+   ],
+   "radius": 0.75,
+   "colour": [
+    0.768,
+    0.677,
+    1
+   ]
+  },
+  {
+   "name": "Fantasy",
+   "count": 109,
+   "meanRating": 5.93,
+   "meanVotes": 52837,
+   "center": [
+    -5.23,
+    2.16
+   ],
+   "radius": 0.72,
+   "colour": [
+    0.7,
+    0.554,
+    1
+   ]
+  },
+  {
+   "name": "Mystery",
+   "count": 79,
+   "meanRating": 6.35,
+   "meanVotes": 99842,
+   "center": [
+    2.52,
+    -5.39
+   ],
+   "radius": 0.69,
+   "colour": [
+    0.724,
+    0.597,
+    1
+   ]
+  },
+  {
+   "name": "Thriller",
+   "count": 41,
+   "meanRating": 6.12,
+   "meanVotes": 14139,
+   "center": [
+    1.86,
+    5.94
+   ],
+   "radius": 0.65,
+   "colour": [
+    0.711,
+    0.573,
+    1
+   ]
+  },
+  {
+   "name": "Sci-Fi",
+   "count": 26,
+   "meanRating": 6.03,
+   "meanVotes": 109052,
+   "center": [
+    -5.61,
+    -3.25
+   ],
+   "radius": 0.63,
+   "colour": [
+    0.706,
+    0.565,
+    1
+   ]
+  },
+  {
+   "name": "Romance",
+   "count": 16,
+   "meanRating": 5.97,
+   "meanVotes": 18689,
+   "center": [
+    6.58,
+    -1.45
+   ],
+   "radius": 0.62,
+   "colour": [
+    0.702,
+    0.558,
+    1
+   ]
+  },
+  {
+   "name": "Family",
+   "count": 10,
+   "meanRating": 6.46,
+   "meanVotes": 12049,
+   "center": [
+    -4.02,
+    5.72
+   ],
+   "radius": 0.6,
+   "colour": [
+    0.73,
+    0.608,
+    1
+   ]
+  },
+  {
+   "name": "Western",
+   "count": 9,
+   "meanRating": 7.3,
+   "meanVotes": 15330,
+   "center": [
+    -0.93,
+    -7.16
+   ],
+   "radius": 0.6,
+   "colour": [
+    0.778,
+    0.694,
+    1
+   ]
+  },
+  {
+   "name": "Unknown",
+   "count": 6,
+   "meanRating": 4.42,
+   "meanVotes": 17623,
+   "center": [
+    5.7,
+    4.8
+   ],
+   "radius": 0.59,
+   "colour": [
+    0.744,
+    0.437,
+    0.944
+   ]
+  },
+  {
+   "name": "Film-Noir",
+   "count": 3,
+   "meanRating": 7.07,
+   "meanVotes": 11368,
+   "center": [
+    -7.67,
+    0.32
+   ],
+   "radius": 0.58,
+   "colour": [
+    0.765,
+    0.67,
+    1
+   ]
+  },
+  {
+   "name": "Musical",
+   "count": 2,
+   "meanRating": 6.25,
+   "meanVotes": 10612,
+   "center": [
+    5.59,
+    -5.57
+   ],
+   "radius": 0.57,
+   "colour": [
+    0.718,
+    0.587,
+    1
+   ]
+  },
+  {
+   "name": "Music",
+   "count": 1,
+   "meanRating": 7.1,
+   "meanVotes": 18882,
+   "center": [
+    -0.37,
+    8.09
+   ],
+   "radius": 0.57,
+   "colour": [
+    0.767,
+    0.674,
+    1
+   ]
+  },
+  {
+   "name": "History",
+   "count": 1,
+   "meanRating": 6.2,
+   "meanVotes": 13321,
+   "center": [
+    -5.32,
+    -6.38
+   ],
+   "radius": 0.57,
+   "colour": [
+    0.715,
+    0.582,
+    1
+   ]
+  },
+  {
+   "name": "War",
+   "count": 1,
+   "meanRating": 7.9,
+   "meanVotes": 8718,
+   "center": [
+    8.43,
+    1.13
+   ],
+   "radius": 0.57,
+   "colour": [
+    0.812,
+    0.756,
+    1
+   ]
+  },
+  {
+   "name": "Adult",
+   "count": 1,
+   "meanRating": 5,
+   "meanVotes": 7378,
+   "center": [
+    -7.14,
+    4.97
+   ],
+   "radius": 0.57,
+   "colour": [
+    0.7,
+    0.475,
+    0.977
+   ]
+  }
+ ],
+ "top10": [
+  {
+   "title": "The Shawshank Redemption",
+   "year": 1994,
+   "genre": "Drama",
+   "rating": 9.3,
+   "votes": 3272076
+  },
+  {
+   "title": "The Dark Knight",
+   "year": 2008,
+   "genre": "Crime",
+   "rating": 9.1,
+   "votes": 3257705
+  },
+  {
+   "title": "Inception",
+   "year": 2010,
+   "genre": "Adventure",
+   "rating": 8.8,
+   "votes": 2896385
+  },
+  {
+   "title": "Fight Club",
+   "year": 1999,
+   "genre": "Crime",
+   "rating": 8.8,
+   "votes": 2690438
+  },
+  {
+   "title": "Interstellar",
+   "year": 2014,
+   "genre": "Adventure",
+   "rating": 8.7,
+   "votes": 2643454
+  },
+  {
+   "title": "Forrest Gump",
+   "year": 1994,
+   "genre": "Drama",
+   "rating": 8.8,
+   "votes": 2558283
+  },
+  {
+   "title": "Pulp Fiction",
+   "year": 1994,
+   "genre": "Crime",
+   "rating": 8.8,
+   "votes": 2487983
+  },
+  {
+   "title": "The Matrix",
+   "year": 1999,
+   "genre": "Action",
+   "rating": 8.7,
+   "votes": 2298740
+  },
+  {
+   "title": "The Godfather",
+   "year": 1972,
+   "genre": "Crime",
+   "rating": 9.2,
+   "votes": 2276865
+  },
+  {
+   "title": "The Lord of the Rings: The Fellowship of the Ring",
+   "year": 2001,
+   "genre": "Adventure",
+   "rating": 8.9,
+   "votes": 2257691
+  }
+ ]
+}
