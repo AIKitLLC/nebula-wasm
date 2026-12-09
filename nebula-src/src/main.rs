@@ -35,6 +35,7 @@ void main() {
 "#;
 
 const POINT_FRAG: &str = r#"#version 100
+precision mediump float;
 varying lowp vec2 uv;
 varying lowp vec4 color;
 varying lowp float phase;
@@ -61,6 +62,7 @@ void main() {
 "#;
 
 const POST_FRAG: &str = r#"#version 100
+precision mediump float;
 varying lowp vec2 uv;
 uniform sampler2D Texture;
 uniform float u_time;
