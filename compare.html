@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEBULA — Tài liệu so sánh stack & các quyết định kỹ thuật</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #05060f; color: #dfe6ff; font: 16px/1.65 system-ui, sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 40px 22px 80px; }
+  h1 { font-size: 28px; margin: 0 0 6px; }
+  h2 { font-size: 21px; margin: 42px 0 10px; color: #aebfff; }
+  p, li { color: #c3cbf0; }
+  .sub { color: #8b96c9; margin-top: 0; }
+  a { color: #8fb4ff; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 15px; }
+  th, td { border: 1px solid #26305e; padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #101736; color: #dfe6ff; }
+  tr.win td { background: #0d1f16; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tag { display: inline-block; background: #1b2a5e; border-radius: 999px; padding: 1px 10px; font-size: 13px; color: #cfe0ff; }
+  code { background: #101736; padding: 1px 6px; border-radius: 4px; font-size: 14px; }
+  .note { background: #0c1130; border-left: 3px solid #4a63c8; padding: 10px 14px; margin: 14px 0; }
+</style>
+</head>
+<body>
+<main>
+  <p><a href="./">← Quay lại demo NEBULA</a></p>
+  <h1>So sánh stack &amp; các quyết định kỹ thuật</h1>
+  <p class="sub">NEBULA — sản phẩm 3D WOW trên WASM · AI Kit LLC · Cập nhật 2026-12-09. Mọi con số dưới đây là <b>đo thật</b> trên cùng một scene, không phải số liệu nhà sản xuất.</p>
+
+  <h2>1. Bake-off chọn stack dài hạn</h2>
+  <p>Cùng một scene galaxy xoắn ốc 5.000 điểm, build sạch (clean build) trên cùng một máy, đo: thời gian build, kích thước <code>.wasm</code> raw + gzip, số dòng code (LOC).</p>
+  <table>
+    <tr><th>Stack</th><th class="num">LOC</th><th class="num">Clean build</th><th class="num">.wasm raw</th><th class="num">.wasm gzip</th><th>Ghi chú</th></tr>
+    <tr class="win"><td><b>Rust + macroquad 0.4.16</b> <span class="tag">ĐÃ CHỌN</span></td><td class="num">98</td><td class="num">~55 giây</td><td class="num">583.652 B</td><td class="num">~177 KB</td><td>Nhỏ hơn Bevy ~109 lần (raw). Đủ GLSL + render target cho hiệu ứng shader-led.</td></tr>
+    <tr><td>Rust + Bevy 0.17 / wgpu</td><td class="num">86</td><td class="num">19 phút 45 giây</td><td class="num">63.864.640 B</td><td class="num">~10,7 MB</td><td>Trần 3D cao nhất (PBR, glTF, compute) nhưng raw vượt giới hạn 25 MiB/file của Cloudflare Pages; build sạch rất chậm, từng OOM khi link.</td></tr>
+    <tr><td>threers 0.1.2 (Rust, nhái Three.js trên wgpu)</td><td class="num">53</td><td class="num">5 phút 12 giây*</td><td class="num">8.096.665 B*</td><td class="num">2.219.196 B*</td><td>*Số ở bake-off là cận dưới (chỉ scene, chưa link renderer). Xem mục 3 cho số đầy đủ sau spike.</td></tr>
+  </table>
+  <p class="note">Three.js chính chủ <b>chưa từng</b> được convert sang WASM — nó vẫn là JavaScript thuần với renderer WebGL/WebGPU. Bài đăng “three.wasm” ngày 2026-04-01 là trò đùa Cá tháng Tư. threers là bản viết lại không chính thức bằng Rust.</p>
+
+  <h2>2. Bảng điểm dài hạn (trọng số 100)</h2>
+  <p>Trọng số: tốc độ ship/WOW mỗi ngày 18 · trần 3D dài hạn 14 · deploy + kích thước WASM 12 · độ phủ mobile/browser 8 · hệ sinh thái/bảo trì 10 · hợp agent AI 8 · khả năng bán được 10 · ổn định/chi phí chuyển đổi 6 · khớp mandate Rust/WASM + tái dùng native 9 · chi phí thoát 5. Cổng quyết định: chỉ khóa stack sau khi có số đo bake-off; nếu đo lại làm đảo thứ hạng quá 5 điểm thì dừng và escalate.</p>
+  <table>
+    <tr><th>Ứng viên</th><th class="num">Điểm trước đo</th><th class="num">Điểm sau đo</th><th>Kết luận</th></tr>
+    <tr class="win"><td>Rust + macroquad/miniquad</td><td class="num">81,4</td><td class="num"><b>81,4</b></td><td>Khóa làm stack chính. Khoảng cách với Bevy nới rộng 9,4 → 13,6 sau khi đo.</td></tr>
+    <tr><td>Rust + Bevy/wgpu</td><td class="num">72,0</td><td class="num">67,8</td><td>Fallback: chỉ chuyển khi khách trả tiền cần PBR/glTF photoreal, animation xương, vật lý, hoặc GPU compute là sản phẩm.</td></tr>
+    <tr><td>Rust + three-d</td><td class="num">65,6</td><td class="num">65,6</td><td>Không đo lại ở vòng này.</td></tr>
+    <tr><td>threers</td><td class="num">—</td><td class="num">59,4 → 63,2 sau spike</td><td>Theo dõi (watch-only). Xem mục 3.</td></tr>
+    <tr><td>Vlang + gg/sokol</td><td class="num">27,6</td><td class="num">27,6</td><td>Loại: gg chủ yếu 2D, engine 3D còn đang phát triển, đường WASM qua Emscripten chưa đủ cho 3D browser năm 2026.</td></tr>
+    <tr><td>Rust + wgpu raw</td><td class="num">66,6</td><td class="num">66,6</td><td>Không đo lại ở vòng này.</td></tr>
+  </table>
+
+  <h2>3. Spike cải tiến threers (2026-12-09)</h2>
+  <p>Câu hỏi: có cải tiến được threers không? Trả lời bằng code chạy được:</p>
+  <table>
+    <tr><th>Hạng mục</th><th>Trước spike</th><th>Sau spike</th></tr>
+    <tr><td>Đường chạy trên browser</td><td>Chưa build được (ví dụ chính <code>HeadlessRenderer</code> chỉ có trên native)</td><td>Build end-to-end bằng cdylib + wasm-bindgen, cùng scene 5.000 điểm, chạy qua glue tự viết</td></tr>
+    <tr><td>Kích thước đầy đủ (đã link renderer)</td><td>Không có số thật, chỉ cận dưới 8.096.665 B raw</td><td><b>6.114.960 B raw / 1.584.629 B gzip</b> — nhỏ hơn cả cận dưới cũ nhờ profile build đúng; build sạch 405 giây</td></tr>
+    <tr><td>Màu theo từng điểm</td><td>Tưởng thiếu, phải fork</td><td>Không cần fork: đường GPU của upstream vốn đã hỗ trợ, chỉ thiếu ở tầng API material (có unit test chứng minh)</td></tr>
+    <tr><td>Size theo từng điểm + <code>Scene.children</code></td><td>Không có</td><td>Fork-patch nhỏ: 3 file, ~35 dòng, có diff lưu để áp lại khi upstream lên version</td></tr>
+    <tr><td>Điểm</td><td>59,4</td><td><b>63,2</b> — vẫn dưới three-d, không đổi thứ hạng, macroquad giữ nguyên vị trí đã khóa</td></tr>
+  </table>
+
+  <h2>4. So sánh phương án xử lý lỗi drawcall (2026-12-09)</h2>
+  <p>Demo thật gặp lỗi: macroquad mặc định giới hạn mỗi draw call ở 10.000 đỉnh / 5.000 chỉ số, trong khi mỗi chunk galaxy là 12.000 / 18.000 — phần vượt bị cắt thầm lặng, chỉ ~29% số điểm được vẽ. Bốn phương án đã được chấm điểm (triệt để 25 · ít rủi ro 20 · hiệu năng/trần mở rộng 20 · giữ chất lượng hình 15 · tốc độ ship 10 · dễ bảo trì 10):</p>
+  <table>
+    <tr><th>Phương án</th><th class="num">Điểm</th><th>Kết luận</th></tr>
+    <tr class="win"><td>A — Nâng capacity qua <code>Conf</code> chính thức của macroquad (80.000 / 120.000)</td><td class="num"><b>92</b></td><td><span class="tag">ĐÃ CHỌN &amp; ĐÃ SHIP</span> Vài dòng cấu hình, không đổi code render, hết cắt điểm.</td></tr>
+    <tr><td>B — Chia chunk nhỏ xuống 800 điểm</td><td class="num">85</td><td>Chạy được nhưng giữ nguyên cái bẫy cho lần tăng điểm sau.</td></tr>
+    <tr><td>D — Instanced quads bằng miniquad raw</td><td class="num">78</td><td>Trần cao nhất, để dành khi lên 100.000+ điểm; hiện tại quá nhiều code custom.</td></tr>
+    <tr><td>C — GL_POINTS raw</td><td class="num">72</td><td>Nhanh nhưng kích thước điểm bị giới hạn khác nhau theo GPU/WebGL, rủi ro hình ảnh.</td></tr>
+  </table>
+
+  <h2>5. Nhật ký sửa lỗi của demo (minh bạch)</h2>
+  <table>
+    <tr><th>Lỗi</th><th>Nguyên nhân gốc</th><th>Trạng thái</th></tr>
+    <tr><td>Màn hình đen hoàn toàn</td><td>Cả 2 fragment shader thiếu khai báo precision cho <code>float</code> (GLSL ES 1.00 bắt buộc) → shader compile fail → panic trước frame đầu tiên</td><td>Đã sửa (2 dòng), đã kiểm chứng</td></tr>
+    <tr><td>Galaxy thưa (~29% điểm)</td><td>Cap draw call mặc định của macroquad cắt chỉ số (mục 4)</td><td>Đã sửa theo phương án A</td></tr>
+    <tr><td>Đĩa galaxy cháy trắng, mất dải màu</td><td>Shader dùng thẳng màu đỉnh dạng byte 0–255 không chia 255 → mọi kênh saturate về trắng; dải màu chưa từng hiển thị đúng từ Day 1</td><td>Đã sửa: chuẩn hoá màu, alpha 0,45, sprite 0,55×, tonemap Reinhard — kiểm chứng ở đủ 20.000 điểm: lõi trắng-xanh, giữa tím, viền magenta</td></tr>
+  </table>
+
+  <p class="sub" style="margin-top:42px">Mã nguồn demo: thư mục <code>nebula-src/</code> trong <a href="https://github.com/AIKitLLC/nebula-wasm">repo GitHub</a> · Bản wasm hiện tại: 533.798 B raw / 173.199 B gzip · Trang này là tài liệu sống, cập nhật cùng mỗi quyết định kỹ thuật có chấm điểm.</p>
+</main>
+</body>
+</html>
