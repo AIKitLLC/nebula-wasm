@@ -25,6 +25,18 @@
 // RDB2 layout: same header except magic "RDB2", fps field = decode
 // (candidate) fps, plus u32 durationMs after blocksY; per frame:
 //   u32 timestampMs, bitmap[...], payloads...
+// RDB3 layout (v0.3, scroll compensation): header identical to RDB2
+// except magic "RDB3"; per frame:
+//   u32 timestampMs, i16 scrollDy, bitmap[...], payloads...
+// scrollDy != 0 means the prediction for this frame is the previously
+// reconstructed frame shifted vertically by scrollDy pixels (positive =
+// content moved DOWN: new row y comes from old row y - scrollDy). Only
+// residual blocks (diff vs the shifted prediction) are stored; blocks
+// intersecting the exposed strip (rows with no source) are always
+// stored. Keyframes always have scrollDy = 0. Motivation: on Tony's real
+// GitHub-scroll recording the RDB2 package (1.62 MB) lost to WebM
+// (1.46 MB) — a pure scroll changes nearly every block under plain
+// block-skip, but is ~free under a shifted prediction.
 
 export const DEFAULTS = { blockSize: 16, threshold: 8, keyEvery: 20 };
 // v0.2 adaptive defaults. keyEvery counts *stored* frames and stays at
@@ -90,6 +102,51 @@ export function blockChangeBitmap(curExp, prevExp, width, height, blockSize, thr
   return { bitmap, changed, total: bx * by };
 }
 
+// Detect a vertical scroll between the previous reconstructed frame
+// (expanded RGB) and the current frame. Coarse-to-fine sampled search:
+// dy in [-maxDy, maxDy] step 4, then ±3 refinement around the best.
+// A sample (grid x step 8, y step 4) counts as mismatched when any
+// channel differs by more than `threshold` — the same rule the block
+// engine uses, so the score predicts changed-block counts.
+// Returns { dy, mismatch } for the best dy (dy = 0 included as a
+// candidate; callers compare against it). Cost is bounded: ~100
+// candidates x ~4k samples on a 480x270 frame.
+export function detectScrollDy(curExp, prevExp, width, height, threshold, maxDy = 160) {
+  const stepX = 8, stepY = 4;
+  const score = (dy) => {
+    let bad = 0, n = 0;
+    for (let y = 0; y < height; y += stepY) {
+      const sy = y - dy;
+      if (sy < 0 || sy >= height) continue; // exposed strip: no prediction
+      const rowC = y * width, rowP = sy * width;
+      for (let x = 0; x < width; x += stepX) {
+        const o = (rowC + x) * 3, p = (rowP + x) * 3;
+        n++;
+        if (Math.abs(curExp[o] - prevExp[p]) > threshold ||
+            Math.abs(curExp[o + 1] - prevExp[p + 1]) > threshold ||
+            Math.abs(curExp[o + 2] - prevExp[p + 2]) > threshold) bad++;
+      }
+    }
+    return n ? bad / n : 1;
+  };
+  let bestDy = 0, best = score(0);
+  const lim = Math.min(maxDy, height - 1);
+  for (let dy = -lim; dy <= lim; dy += 4) {
+    if (dy === 0) continue;
+    const s = score(dy);
+    if (s < best) { best = s; bestDy = dy; }
+  }
+  if (bestDy !== 0) {
+    for (let d = -3; d <= 3; d++) {
+      const dy = bestDy + d;
+      if (dy === 0 || Math.abs(dy) > lim) continue;
+      const s = score(dy);
+      if (s < best) { best = s; bestDy = dy; }
+    }
+  }
+  return { dy: bestDy, mismatch: best, mismatch0: score(0) };
+}
+
 // Event-driven frame selection. frames: candidate RGBA frames sampled at
 // the decode rate; timestampsMs[i]: source timestamp of candidate i.
 // A candidate is KEPT when its changed-block ratio vs the last KEPT frame
@@ -132,6 +189,7 @@ function encodeKept(frames, timestampsMs, width, height, fps, opts) {
   const nBlocks = bx * by;
   const px = width * height;
   const isV2 = timestampsMs !== null;
+  const isV3 = isV2 && !!opts.scroll;
   const durationMs = isV2 && frames.length
     ? timestampsMs[frames.length - 1] + (frames.length > 1 ? timestampsMs[1] - timestampsMs[0] : 0)
     : 0;
@@ -140,7 +198,7 @@ function encodeKept(frames, timestampsMs, width, height, fps, opts) {
   const headLen = 4 + 4 * 4 + 2 * 2 + 4 * 3 + (isV2 ? 4 : 0);
   const head = new DataView(new ArrayBuffer(headLen));
   let hp = 0;
-  const magic = isV2 ? "RDB2" : "RDB1";
+  const magic = isV3 ? "RDB3" : isV2 ? "RDB2" : "RDB1";
   for (const c of magic) head.setUint8(hp++, c.charCodeAt(0));
   head.setUint32(hp, width, true); hp += 4;
   head.setUint32(hp, height, true); hp += 4;
@@ -158,9 +216,29 @@ function encodeKept(frames, timestampsMs, width, height, fps, opts) {
   const prev = new Uint8Array(px * 3);
   const frameStats = [];
 
+  const rowBytes = width * 3;
   for (let f = 0; f < frames.length; f++) {
     const { s565, exp } = expandFrame(frames[f], width, height);
     const isKey = f % keyEvery === 0;
+    // RDB3 scroll compensation: pick a vertical shift for the prediction
+    // when it cuts the changed-block count by at least 20% vs the plain
+    // previous frame. `prev` is then replaced by the shifted prediction,
+    // so the block loop below (and its prev-update on stored blocks)
+    // works unchanged; blocks over the exposed strip are forced stored.
+    let frameDy = 0;
+    if (isV3 && !isKey) {
+      const det = detectScrollDy(exp, prev, width, height, threshold);
+      if (det.dy !== 0 && det.mismatch < det.mismatch0) {
+        const plain = blockChangeBitmap(exp, prev, width, height, blockSize, threshold).changed;
+        const pred = new Uint8Array(px * 3);
+        if (det.dy > 0) pred.set(prev.subarray(0, (height - det.dy) * rowBytes), det.dy * rowBytes);
+        else pred.set(prev.subarray(-det.dy * rowBytes), 0);
+        const scrolled = blockChangeBitmap(exp, pred, width, height, blockSize, threshold).changed;
+        if (scrolled < plain * 0.8) { prev.set(pred); frameDy = det.dy; }
+      }
+    }
+    const exposedLo = frameDy > 0 ? 0 : frameDy < 0 ? height + frameDy : -1;
+    const exposedHi = frameDy > 0 ? frameDy : frameDy < 0 ? height : -1;
     const bitmap = new Uint8Array(nBlocks);
     const payloads = [];
     let changed = 0;
@@ -169,7 +247,7 @@ function encodeKept(frames, timestampsMs, width, height, fps, opts) {
       const blockY = Math.floor(bIdx / bx) * blockSize;
       const bw = Math.min(blockSize, width - blockX);
       const bh = Math.min(blockSize, height - blockY);
-      let store = isKey;
+      let store = isKey || (frameDy !== 0 && blockY < exposedHi && blockY + bh > exposedLo);
       if (!store) {
         outer: for (let y = 0; y < bh; y++) {
           const row = (blockY + y) * width + blockX;
@@ -203,12 +281,14 @@ function encodeKept(frames, timestampsMs, width, height, fps, opts) {
       }
     }
     if (isV2) {
-      const ts = new Uint8Array(4);
-      new DataView(ts.buffer).setUint32(0, timestampsMs[f] >>> 0, true);
+      const ts = new Uint8Array(isV3 ? 6 : 4);
+      const tdv = new DataView(ts.buffer);
+      tdv.setUint32(0, timestampsMs[f] >>> 0, true);
+      if (isV3) tdv.setInt16(4, frameDy, true);
       chunks.push(ts);
     }
     chunks.push(bitmap, ...payloads);
-    frameStats.push({ changedBlocks: changed, totalBlocks: nBlocks });
+    frameStats.push({ changedBlocks: changed, totalBlocks: nBlocks, scrollDy: frameDy });
   }
 
   let total = 0;
@@ -243,7 +323,7 @@ export function encodeAdaptive(frames, timestampsMs, width, height, decodeFps, o
 export function parseHeader(stream) {
   const dv = new DataView(stream.buffer, stream.byteOffset, stream.byteLength);
   const magic = String.fromCharCode(stream[0], stream[1], stream[2], stream[3]);
-  if (magic !== "RDB1" && magic !== "RDB2") throw new Error("bad stream magic: " + magic);
+  if (magic !== "RDB1" && magic !== "RDB2" && magic !== "RDB3") throw new Error("bad stream magic: " + magic);
   let p = 4;
   const rd = () => { const v = dv.getUint32(p, true); p += 4; return v; };
   const width = rd(), height = rd(), frameCount = rd(), fps = rd();
@@ -251,7 +331,7 @@ export function parseHeader(stream) {
   const threshold = dv.getUint16(p, true); p += 2;
   const keyEvery = rd(), blocksX = rd(), blocksY = rd();
   const meta = { width, height, frameCount, fps, blockSize, threshold, keyEvery, blocksX, blocksY, format: magic, headerBytes: p };
-  if (magic === "RDB2") { meta.durationMs = rd(); meta.headerBytes = p; }
+  if (magic === "RDB2" || magic === "RDB3") { meta.durationMs = rd(); meta.headerBytes = p; }
   return meta;
 }
 
@@ -264,17 +344,18 @@ export class BlockDecoder {
     this.stream = stream;
     this.dv = new DataView(stream.buffer, stream.byteOffset, stream.byteLength);
     const { blocksX, blocksY, width, height, blockSize, frameCount, fps } = this.meta;
-    const isV2 = this.meta.format === "RDB2";
+    const isV2 = this.meta.format === "RDB2" || this.meta.format === "RDB3";
+    this.prefixBytes = this.meta.format === "RDB3" ? 6 : isV2 ? 4 : 0;
     this.offsets = new Uint32Array(frameCount);
     this.timestampsMs = new Uint32Array(frameCount);
     let p = this.meta.headerBytes;
     for (let f = 0; f < frameCount; f++) {
       this.offsets[f] = p;
-      if (isV2) { this.timestampsMs[f] = this.dv.getUint32(p, true); p += 4; }
+      if (isV2) { this.timestampsMs[f] = this.dv.getUint32(p, true); p += this.prefixBytes; }
       else this.timestampsMs[f] = Math.round((f * 1000) / fps);
       p += blocksX * blocksY;
       for (let b = 0; b < blocksX * blocksY; b++) {
-        if (stream[this.offsets[f] + (isV2 ? 4 : 0) + b]) {
+        if (stream[this.offsets[f] + this.prefixBytes + b]) {
           const bw = Math.min(blockSize, width - (b % blocksX) * blockSize);
           const bh = Math.min(blockSize, height - Math.floor(b / blocksX) * blockSize);
           p += bw * bh * 2;
@@ -305,9 +386,15 @@ export class BlockDecoder {
 
   // The change bitmap of frame i (1 byte per block, 1 = stored/changed).
   bitmapAt(i) {
-    const { blocksX, blocksY, format } = this.meta;
-    const off = this.offsets[i] + (format === "RDB2" ? 4 : 0);
+    const { blocksX, blocksY } = this.meta;
+    const off = this.offsets[i] + this.prefixBytes;
     return this.stream.subarray(off, off + blocksX * blocksY);
+  }
+
+  // Scroll shift applied by frame i (RDB3 only; 0 for RDB1/RDB2).
+  scrollDyAt(i) {
+    if (this.meta.format !== "RDB3") return 0;
+    return this.dv.getInt16(this.offsets[i] + 4, true);
   }
 
   // Raw stream bytes consumed from the start of frame data through the
@@ -335,9 +422,20 @@ export class BlockDecoder {
   }
 
   _applyRange(from, to, blocksX, blocksY, width, height, blockSize) {
-    const isV2 = this.meta.format === "RDB2";
     for (let f = from; f <= to; f++) {
-      let p = this.offsets[f] + (isV2 ? 4 : 0);
+      // RDB3: shift the reconstructed frame before applying residuals.
+      // Exposed rows are zeroed; the encoder always stores their blocks.
+      const dy = this.scrollDyAt(f);
+      if (dy !== 0) {
+        if (dy > 0) {
+          this.frame.copyWithin(dy * width, 0, (height - dy) * width);
+          this.frame.fill(0, 0, dy * width);
+        } else {
+          this.frame.copyWithin(0, -dy * width, height * width);
+          this.frame.fill(0, (height + dy) * width);
+        }
+      }
+      let p = this.offsets[f] + this.prefixBytes;
       const bitmapOff = p;
       p += blocksX * blocksY;
       for (let b = 0; b < blocksX * blocksY; b++) {
