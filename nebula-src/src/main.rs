@@ -423,13 +423,52 @@ mod bridge {
             sum / (20 * px) as f64
         }
         pub fn genre() -> i32 {
-            -1
+            // Native screenshot-test hook (never in the wasm build):
+            // NEBULA_TEST_GENRE=<id> pins the selection so the LIVE
+            // overlay's genre label can be verified under Xvfb.
+            std::env::var("NEBULA_TEST_GENRE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(-1)
         }
-        pub fn build_points(_genre: i32, _dst: &mut [f32]) -> i32 {
-            0 // native live-movies is served by the points.bin path instead
+        pub fn build_points(_genre: i32, dst: &mut [f32]) -> i32 {
+            // Native test path only: serve the shipped points.bin from
+            // the cwd as the point set (all-genres layout), so the LIVE
+            // movies overlay can be screenshot-verified under Xvfb.
+            // The web path's points come from real rulite queries in
+            // the page; timings in the docs come from the Node harness.
+            let bytes = match std::fs::read("points.bin") {
+                Ok(b) => b,
+                Err(_) => return 0,
+            };
+            let n = (bytes.len() / 4).min(dst.len());
+            for i in 0..n {
+                dst[i] = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+            }
+            n as i32
         }
     }
     pub use imp::*;
+}
+
+// Primary-genre names in dictionary (genre id) order — identical to
+// live/genres.json, which build_rows.mjs generates from the same IMDb
+// dictionary the rulite table encodes. Static copy so the in-app
+// overlay can name the selected genre without a new bridge call; the
+// improve-log run of 2026-12-10 verifies this table against
+// genres.json entry-for-entry. Unknown ids fall back to "genre #id".
+const GENRE_NAMES: [&str; 23] = [
+    "Drama", "Crime", "Adventure", "Action", "Biography", "Mystery",
+    "Comedy", "Horror", "Sci-Fi", "Animation", "Fantasy", "Thriller",
+    "Documentary", "Western", "Romance", "Unknown", "Family", "Music",
+    "Film-Noir", "History", "Musical", "War", "Adult",
+];
+
+fn genre_name(id: i32) -> String {
+    GENRE_NAMES
+        .get(id as usize)
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("genre #{}", id))
 }
 
 // Build one point set through the bridge (LIVE movies): the page's JS
@@ -1345,7 +1384,7 @@ async fn main() {
                 draw_text(
                     &format!(
                         "rulite LIVE query · {} · {} phim · group_by+slice {:.2} ms · pick a genre in the page",
-                        if cur_genre < 0 { "all genres".to_string() } else { format!("genre #{}", cur_genre) },
+                        if cur_genre < 0 { "all genres".to_string() } else { genre_name(cur_genre) },
                         target_points.len(),
                         last_query_ms
                     ),
