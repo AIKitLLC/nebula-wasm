@@ -318,6 +318,7 @@ mod bridge {
     pub const STAT_MIN_RATING: i32 = 8;
     pub const STAT_YEAR_MIN: i32 = 9;
     pub const STAT_YEAR_MAX: i32 = 10;
+    pub const STAT_MIN_VOTES: i32 = 11;
 
     #[cfg(target_arch = "wasm32")]
     mod imp {
@@ -426,6 +427,13 @@ mod bridge {
                     .ok()
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(9999.0),
+                // Same idea for the votes filter (Movies LIVE run
+                // 2026-12-10 09:05): NEBULA_TEST_MIN_VOTES pins the
+                // threshold so the overlay suffix can be checked.
+                11 => std::env::var("NEBULA_TEST_MIN_VOTES")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.0),
                 _ => 0.0,
             }
         }
@@ -1435,13 +1443,20 @@ async fn main() {
                 } else {
                     String::new()
                 };
+                let min_votes = bridge::stat(bridge::STAT_MIN_VOTES);
+                let votes_suffix = if min_votes > 0.0 {
+                    format!(" · votes >= {}", min_votes as i64)
+                } else {
+                    String::new()
+                };
                 draw_text(
                     &format!(
-                        "rulite LIVE query · {} · {} phim{}{} · group_by+slice {:.2} ms · pick a genre in the page",
+                        "rulite LIVE query · {} · {} phim{}{}{} · group_by+slice {:.2} ms · pick a genre in the page",
                         if cur_genre < 0 { "all genres".to_string() } else { genre_name(cur_genre) },
                         target_points.len(),
                         rating_suffix,
                         era_suffix,
+                        votes_suffix,
                         last_query_ms
                     ),
                     18.0,

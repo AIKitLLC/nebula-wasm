@@ -73,6 +73,18 @@
       <option value="2020,9999">Từ 2020</option>
     </select>
   </div>
+  <div style="margin-top:6px;display:flex;align-items:center;gap:8px">
+    <span style="flex:none">Votes tối thiểu</span>
+    <select id="minvotes" style="flex:1;background:#101736;color:#dfe6ff;border:1px solid #26305e;border-radius:6px;padding:3px 6px;font:13px system-ui,sans-serif">
+      <option value="0" selected>Mọi votes</option>
+      <option value="10000">≥ 10.000 votes</option>
+      <option value="50000">≥ 50.000 votes</option>
+      <option value="100000">≥ 100.000 votes</option>
+      <option value="250000">≥ 250.000 votes</option>
+      <option value="500000">≥ 500.000 votes</option>
+      <option value="1000000">≥ 1.000.000 votes</option>
+    </select>
+  </div>
   <div id="genres" style="margin-top:8px"></div>
   <div style="margin-top:8px;color:#aebfff;font-weight:600">Top 10 theo số votes</div>
   <div id="top10"></div>
@@ -93,6 +105,7 @@ let colourById = null; // genre id -> legend dot colour (from meta.json)
 let selectedGenre = -1;
 let minRating = 0; // rating filter (0 = off); read by buildFor on rebuild
 let eraMin = 0, eraMax = 9999; // era filter (0..9999 = off); Rust reads via rulite_stat(9/10)
+let minVotes = 0; // votes filter (0 = off); Rust reads via rulite_stat(11)
 let viewRev = 0;   // bumped on any view-param change; Rust polls it via rulite_stat(7)
 
 function refreshAggregates() {
@@ -121,12 +134,12 @@ function buildFor(genre, dstPtr, capFloats) {
   votesCol = engine.slice_values("movies", 0, totalRows, 1);
   ratingCol = engine.slice_values("movies", 0, totalRows, 2);
   yearCol = engine.slice_values("movies", 0, totalRows, 3);
-  const pts = buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter: genre, minRating, yearCol, minYear: eraMin, maxYear: eraMax });
+  const pts = buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter: genre, minRating, yearCol, minYear: eraMin, maxYear: eraMax, minVotes });
   lastBuildMs = performance.now() - a;
   const view = new Float32Array(wasm_memory.buffer, dstPtr, capFloats);
   view.set(pts.subarray(0, Math.min(pts.length, capFloats)));
   // stats line
-  if (minRating > 0 || eraMin > 0 || eraMax < 9999) {
+  if (minRating > 0 || eraMin > 0 || eraMax < 9999 || minVotes > 0) {
     // Filtered view: the displayed count is the exact survivor count of
     // the build above (cross-checked in the Node harness against an
     // independent JS count and the engine's own filter_count_sum).
@@ -136,6 +149,7 @@ function buildFor(genre, dstPtr, capFloats) {
     statEl.textContent = (genre < 0 ? "Tất cả thể loại" : genreNames[genre]) +
       (minRating > 0 ? " · ★ ≥ " + minRating.toFixed(1) : "") +
       (eraTxt ? " · " + eraTxt : "") +
+      (minVotes > 0 ? " · ≥ " + minVotes.toLocaleString("en-US") + " votes" : "") +
       " · " + (pts.length / 8).toLocaleString("en-US") +
       " phim · query " + lastBuildMs.toFixed(2) + " ms";
   } else if (genre < 0) {
@@ -179,6 +193,11 @@ ratingSlider.addEventListener("input", () => {
 document.getElementById("era").addEventListener("change", (ev) => {
   const [lo, hi] = ev.target.value.split(",").map(Number);
   eraMin = lo; eraMax = hi;
+  viewRev++; // same rebuild trigger as the rating slider
+});
+
+document.getElementById("minvotes").addEventListener("change", (ev) => {
+  minVotes = Number(ev.target.value);
   viewRev++; // same rebuild trigger as the rating slider
 });
 
@@ -233,6 +252,7 @@ try {
           case 8: return minRating;
           case 9: return eraMin;
           case 10: return eraMax;
+          case 11: return minVotes;
           default: return 0;
         }
       };

@@ -59,9 +59,13 @@ export function buildLayout(aggRows, totalRows) {
 //   survivor positions identical. Movies with unknown year (0) fall
 //   outside every real era range (minYear >= 1), which is the honest
 //   semantics: an undated movie belongs to no decade.
+//   minVotes (default 0 = off): keep only movies with votes >=
+//   minVotes. Same post-RNG-draw rule; the votes column is already in
+//   the table (it drives point size), so this filter needs no data
+//   change. It composes with genre + rating + era.
 // The RNG stream always runs over ALL movies in row order, so a movie
 // keeps the same in-cluster position in both views.
-export function buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter, minRating = 0, yearCol = null, minYear = 0, maxYear = 9999 }) {
+export function buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter, minRating = 0, yearCol = null, minYear = 0, maxYear = 9999, minVotes = 0 }) {
   const n = genreCol.length;
   let lvMin = Infinity, lvMax = -Infinity, rMin = Infinity, rMax = -Infinity;
   const lv = new Float64Array(n);
@@ -81,7 +85,7 @@ export function buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter
   // front, so allocate for the worst case and return a subarray;
   // without one the exact cap check below keeps the historical
   // behaviour byte-for-byte.
-  const filtered = minRating > 0 || minYear > 0 || maxYear < 9999;
+  const filtered = minRating > 0 || minYear > 0 || maxYear < 9999 || minVotes > 0;
   const cap = filtered ? n : (focus ? focus.count : n);
   const buf = new Float32Array(cap * 8);
   const rnd = makeRng(0x5eedn);
@@ -100,6 +104,7 @@ export function buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter
     }
     if (ratingCol[i] < minRating) continue;
     if (yearCol && (yearCol[i] < minYear || yearCol[i] > maxYear)) continue;
+    if (votesCol[i] < minVotes) continue;
     const o = w * 8; w++;
     buf[o] = x; buf[o + 1] = y; buf[o + 2] = z;
     buf[o + 3] = 0.04 + 0.12 * ((lv[i] - lvMin) / (lvMax - lvMin || 1));
