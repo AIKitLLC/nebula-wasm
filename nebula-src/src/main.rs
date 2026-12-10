@@ -316,6 +316,8 @@ mod bridge {
     pub const STAT_WIRE_BYTES: i32 = 6;
     pub const STAT_VIEW_REV: i32 = 7;
     pub const STAT_MIN_RATING: i32 = 8;
+    pub const STAT_YEAR_MIN: i32 = 9;
+    pub const STAT_YEAR_MAX: i32 = 10;
 
     #[cfg(target_arch = "wasm32")]
     mod imp {
@@ -413,6 +415,17 @@ mod bridge {
                     .ok()
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0.0),
+                // Same idea for the era filter (Movies LIVE run
+                // 2026-12-10 07:05): NEBULA_TEST_YEAR_MIN/MAX pin the
+                // range so the overlay suffix can be screenshot-checked.
+                9 => std::env::var("NEBULA_TEST_YEAR_MIN")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.0),
+                10 => std::env::var("NEBULA_TEST_YEAR_MAX")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(9999.0),
                 _ => 0.0,
             }
         }
@@ -1408,12 +1421,27 @@ async fn main() {
                 } else {
                     String::new()
                 };
+                let year_min = bridge::stat(bridge::STAT_YEAR_MIN);
+                let year_max_raw = bridge::stat(bridge::STAT_YEAR_MAX);
+                // A page too old to provide stat 10 stubs it to 0;
+                // treat that as "no upper bound", never as year <= 0.
+                let year_max = if year_max_raw <= 0.0 { 9999.0 } else { year_max_raw };
+                let era_suffix = if year_min > 0.0 && year_max < 9999.0 {
+                    format!(" · years {}-{}", year_min as i32, year_max as i32)
+                } else if year_max < 9999.0 {
+                    format!(" · years <= {}", year_max as i32)
+                } else if year_min > 0.0 {
+                    format!(" · years >= {}", year_min as i32)
+                } else {
+                    String::new()
+                };
                 draw_text(
                     &format!(
-                        "rulite LIVE query · {} · {} phim{} · group_by+slice {:.2} ms · pick a genre in the page",
+                        "rulite LIVE query · {} · {} phim{}{} · group_by+slice {:.2} ms · pick a genre in the page",
                         if cur_genre < 0 { "all genres".to_string() } else { genre_name(cur_genre) },
                         target_points.len(),
                         rating_suffix,
+                        era_suffix,
                         last_query_ms
                     ),
                     18.0,

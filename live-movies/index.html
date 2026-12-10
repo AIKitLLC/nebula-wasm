@@ -58,6 +58,21 @@
     <input id="minrating" type="range" min="0" max="9" step="0.5" value="0" style="flex:1;accent-color:#4a63c8">
     <span id="minratinglabel" style="flex:none;color:#aebfff;min-width:74px;text-align:right">mọi rating</span>
   </div>
+  <div style="margin-top:6px;display:flex;align-items:center;gap:8px">
+    <span style="flex:none">Kỷ nguyên</span>
+    <select id="era" style="flex:1;background:#101736;color:#dfe6ff;border:1px solid #26305e;border-radius:6px;padding:3px 6px;font:13px system-ui,sans-serif">
+      <option value="0,9999" selected>Mọi năm</option>
+      <option value="0,1949">Trước 1950</option>
+      <option value="1950,1959">Thập niên 1950</option>
+      <option value="1960,1969">Thập niên 1960</option>
+      <option value="1970,1979">Thập niên 1970</option>
+      <option value="1980,1989">Thập niên 1980</option>
+      <option value="1990,1999">Thập niên 1990</option>
+      <option value="2000,2009">Thập niên 2000</option>
+      <option value="2010,2019">Thập niên 2010</option>
+      <option value="2020,9999">Từ 2020</option>
+    </select>
+  </div>
   <div id="genres" style="margin-top:8px"></div>
   <div style="margin-top:8px;color:#aebfff;font-weight:600">Top 10 theo số votes</div>
   <div id="top10"></div>
@@ -73,10 +88,11 @@ import { buildLayout, buildPoints } from "./layout.mjs";
 
 const statEl = document.getElementById("querystat");
 let engine = null, totalRows = 0, bootMs = 0, lastBuildMs = 0;
-let genreCol = null, votesCol = null, ratingCol = null, ranked = null, genreNames = [];
+let genreCol = null, votesCol = null, ratingCol = null, yearCol = null, ranked = null, genreNames = [];
 let colourById = null; // genre id -> legend dot colour (from meta.json)
 let selectedGenre = -1;
 let minRating = 0; // rating filter (0 = off); read by buildFor on rebuild
+let eraMin = 0, eraMax = 9999; // era filter (0..9999 = off); Rust reads via rulite_stat(9/10)
 let viewRev = 0;   // bumped on any view-param change; Rust polls it via rulite_stat(7)
 
 function refreshAggregates() {
@@ -104,17 +120,23 @@ function buildFor(genre, dstPtr, capFloats) {
   genreCol = engine.slice_values("movies", 0, totalRows, 0);
   votesCol = engine.slice_values("movies", 0, totalRows, 1);
   ratingCol = engine.slice_values("movies", 0, totalRows, 2);
-  const pts = buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter: genre, minRating });
+  yearCol = engine.slice_values("movies", 0, totalRows, 3);
+  const pts = buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter: genre, minRating, yearCol, minYear: eraMin, maxYear: eraMax });
   lastBuildMs = performance.now() - a;
   const view = new Float32Array(wasm_memory.buffer, dstPtr, capFloats);
   view.set(pts.subarray(0, Math.min(pts.length, capFloats)));
   // stats line
-  if (minRating > 0) {
+  if (minRating > 0 || eraMin > 0 || eraMax < 9999) {
     // Filtered view: the displayed count is the exact survivor count of
     // the build above (cross-checked in the Node harness against an
     // independent JS count and the engine's own filter_count_sum).
+    const eraTxt = eraMax < 9999 && eraMin === 0 ? "trước " + (eraMax + 1) :
+      eraMin > 0 && eraMax >= 9999 ? "từ " + eraMin :
+      eraMin > 0 ? "năm " + eraMin + "–" + eraMax : "";
     statEl.textContent = (genre < 0 ? "Tất cả thể loại" : genreNames[genre]) +
-      " · ★ ≥ " + minRating.toFixed(1) + " · " + (pts.length / 8).toLocaleString("en-US") +
+      (minRating > 0 ? " · ★ ≥ " + minRating.toFixed(1) : "") +
+      (eraTxt ? " · " + eraTxt : "") +
+      " · " + (pts.length / 8).toLocaleString("en-US") +
       " phim · query " + lastBuildMs.toFixed(2) + " ms";
   } else if (genre < 0) {
     statEl.textContent = "Tất cả thể loại · " + totalRows.toLocaleString("en-US") +
@@ -154,6 +176,12 @@ ratingSlider.addEventListener("input", () => {
   viewRev++; // Rust polls rulite_stat(7) and rebuilds + morphs on change
 });
 
+document.getElementById("era").addEventListener("change", (ev) => {
+  const [lo, hi] = ev.target.value.split(",").map(Number);
+  eraMin = lo; eraMax = hi;
+  viewRev++; // same rebuild trigger as the rating slider
+});
+
 try {
   const t0 = performance.now();
   await init();
@@ -162,12 +190,14 @@ try {
   const genreU16 = new Uint16Array(buf, 8, totalRows);
   const votes = new Float64Array(buf, 8 + totalRows * 2, totalRows);
   const rating = new Float64Array(buf, 8 + totalRows * 2 + totalRows * 8, totalRows);
+  const year = new Float64Array(buf, 8 + totalRows * 2 + totalRows * 8 + totalRows * 8, totalRows);
   genreNames = (await (await fetch("genres.json")).json()).map((g) => g.name);
   engine = new Engine();
   engine.create_table("movies");
   engine.add_column("movies", Float64Array.from(genreU16));
   engine.add_column("movies", votes);
   engine.add_column("movies", rating);
+  engine.add_column("movies", year);
   if (engine.row_count("movies") !== totalRows) throw new Error("row count mismatch");
   ranked = buildLayout(refreshAggregates(), totalRows);
   // genre colours for the legend dots: mean-rating colour per genre,
@@ -201,6 +231,8 @@ try {
           case 5: return bootMs;
           case 7: return viewRev;
           case 8: return minRating;
+          case 9: return eraMin;
+          case 10: return eraMax;
           default: return 0;
         }
       };
