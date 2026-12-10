@@ -304,6 +304,106 @@ fn generate_points() -> Vec<GalaxyPoint> {
     pts
 }
 
+// ---- Day 5 shape-morph (procedural galaxy only) ----
+// The same 20,000 points (same size/colour per index) morph between
+// four shapes: spiral galaxy -> sphere -> torus ring -> cube. Shape
+// targets are pure functions of the point index (deterministic RNG,
+// same style as generate_points), so a native self-test can verify
+// each shape's statistics and Xvfb screenshots can verify the look.
+// Data modes (points.bin / LIVE movies) never enter this path.
+const SHAPE_COUNT: u8 = 4;
+fn shape_name(shape: u8) -> &'static str {
+    match shape {
+        1 => "sphere",
+        2 => "ring",
+        3 => "cube",
+        _ => "spiral galaxy",
+    }
+}
+
+fn shape_positions(shape: u8, base: &[GalaxyPoint]) -> Vec<Vec3> {
+    let n = base.len();
+    if shape == 0 || n == 0 {
+        return base.iter().map(|p| p.center).collect();
+    }
+    let golden = 2.399_963_1_f32;
+    let mut rng: u64 = 0x51de_5eed_0001 + shape as u64;
+    (0..n)
+        .map(|i| {
+            let fi = i as f32;
+            match shape {
+                1 => {
+                    // Fibonacci sphere, radius jittered 6.2..8.2 so the
+                    // ball has volume instead of being a thin shell.
+                    let y = 1.0 - (fi / (n - 1).max(1) as f32) * 2.0;
+                    let rr = (1.0 - y * y).max(0.0).sqrt();
+                    let th = golden * fi;
+                    let rad = 6.2 + 2.0 * rand01(&mut rng);
+                    vec3(rad * rr * th.cos(), rad * y, rad * rr * th.sin())
+                }
+                2 => {
+                    // Torus: main radius 7.0 in the disk plane, tube
+                    // radius up to 1.15 (sqrt for uniform tube density).
+                    let a = golden * fi;
+                    let tube_a = rand01(&mut rng) * std::f32::consts::TAU;
+                    let tube_r = 1.15 * rand01(&mut rng).sqrt();
+                    let ring_r = 7.0 + tube_r * tube_a.cos();
+                    vec3(ring_r * a.cos(), tube_r * tube_a.sin(), ring_r * a.sin())
+                }
+                _ => {
+                    // Filled cube, half-size 6.3 (fits the disk's frame).
+                    vec3(
+                        (rand01(&mut rng) * 2.0 - 1.0) * 6.3,
+                        (rand01(&mut rng) * 2.0 - 1.0) * 6.3,
+                        (rand01(&mut rng) * 2.0 - 1.0) * 6.3,
+                    )
+                }
+            }
+        })
+        .collect()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn shape_self_test() {
+    let base = generate_points();
+    let n = base.len();
+    let spiral = shape_positions(0, &base);
+    assert!(spiral.iter().zip(&base).all(|(a, b)| *a == b.center), "shape 0 == base");
+    let stats = |pts: &[Vec3]| {
+        let (mut my, mut rad_in) = (0.0f32, 0usize);
+        for p in pts {
+            assert!(p.x.is_finite() && p.y.is_finite() && p.z.is_finite());
+            // component bound (cube corners reach length 6.3*sqrt(3)=10.9)
+            assert!(p.x.abs() <= 9.6 && p.y.abs() <= 9.6 && p.z.abs() <= 9.6, "point inside frame");
+            my += p.y.abs();
+            let hr = (p.x * p.x + p.z * p.z).sqrt();
+            if (5.5..=8.6).contains(&hr) { rad_in += 1; }
+        }
+        (my / n as f32, rad_in as f32 / n as f32)
+    };
+    let (sp_y, _) = stats(&spiral);
+    let sphere = shape_positions(1, &base);
+    let (sph_y, _) = stats(&sphere);
+    let ring = shape_positions(2, &base);
+    let (ring_y, ring_rad) = stats(&ring);
+    let cube = shape_positions(3, &base);
+    let _ = stats(&cube);
+    let cube_out = cube.iter().filter(|p| p.x.abs() > 5.0).count() as f32 / n as f32;
+    // shapes are statistically distinct, not relabels of the spiral
+    assert!(sph_y > sp_y * 2.0, "sphere is tall: {sph_y} vs spiral {sp_y}");
+    // ring tube (|y| <= 1.15) is far flatter than the sphere, though the
+    // spiral's thin disk has a smaller mean |y| than the tube -- compare
+    // against the sphere, and check the tube bound directly.
+    assert!(ring_y < sph_y * 0.5, "ring is flat vs sphere: {ring_y} vs {sph_y}");
+    assert!(ring.iter().all(|p| p.y.abs() <= 1.16), "ring inside tube bound");
+    assert!(ring_rad > 0.95, "ring points hug the ring radius: {ring_rad}");
+    assert!(cube_out > 0.15 && cube_out < 0.30, "cube |x|>5 fraction ~0.206: {cube_out}");
+    // morph actually travels: mean spiral->sphere distance is large
+    let mean_travel = spiral.iter().zip(&sphere).map(|(a, b)| (*a - *b).length()).sum::<f32>() / n as f32;
+    assert!(mean_travel > 2.0, "mean morph travel {mean_travel}");
+    println!("SHAPE TEST PASS spiral_y={sp_y:.3} sphere_y={sph_y:.3} ring_y={ring_y:.3} ring_rad={ring_rad:.3} cube_out={cube_out:.3} travel={mean_travel:.2}");
+}
+
 // Shared GalaxyPoint record reader: 8 x f32 per point -- xyz, size,
 // rgba. Used by the points.bin data mode and by the LIVE rulite bridge
 // (points built by live queries in the page's JS). Returns None on any
@@ -1167,6 +1267,7 @@ async fn main() {
     if std::env::var("NEBULA_TOUCH_TEST").is_ok() {
         touch_self_test();
         hero_self_test();
+        shape_self_test();
     }
 
     // LIVE player mode: the hosting page registered the rulite bridge
@@ -1272,6 +1373,33 @@ async fn main() {
     let mut last_rev: i64 = 0;
     let mut morph_t: f32 = 1.0;
     let mut last_query_ms: f64 = bridge::stat(bridge::STAT_BUILD_MS);
+    // Day 5 shape-morph state (procedural mode only): base points keep
+    // the spiral layout + per-point size/colour; M cycles the shape and
+    // display centres lerp from -> target over ~1.4 s (same smoothstep
+    // as the LIVE movies morph). NEBULA_TEST_SHAPE=<0-3> (native only)
+    // pins a shape at t=1 for screenshot checks.
+    let shape_base: Vec<GalaxyPoint> = target_points.clone();
+    let mut shape_idx: u8 = 0;
+    let mut shape_from: Vec<Vec3> = shape_positions(0, &shape_base);
+    let mut shape_target: Vec<Vec3> = shape_from.clone();
+    let mut shape_t: f32 = 1.0;
+    #[cfg(not(target_arch = "wasm32"))]
+    if !data_mode {
+        if let Ok(s) = std::env::var("NEBULA_TEST_SHAPE") {
+            if let Ok(v) = s.parse::<u8>() {
+                if v < SHAPE_COUNT {
+                    shape_idx = v;
+                    let pos = shape_positions(v, &shape_base);
+                    for (p, c) in display_points.iter_mut().zip(&pos) {
+                        p.center = *c;
+                    }
+                    target_points = display_points.clone();
+                    shape_from = pos.clone();
+                    shape_target = pos;
+                }
+            }
+        }
+    }
     let mut chunks = build_chunks(&display_points);
     // nebula haze (procedural galaxy only)
     let fog_chunks = if !data_mode { build_chunks(&generate_fog()) } else { Vec::new() };
@@ -1404,6 +1532,32 @@ async fn main() {
         if is_key_pressed(KeyCode::H) {
             show_debug = !show_debug;
         }
+        // Day 5 shape-morph: M cycles spiral -> sphere -> ring -> cube
+        // (procedural mode only; data modes keep their real layouts)
+        if !data_mode && is_key_pressed(KeyCode::M) {
+            shape_idx = (shape_idx + 1) % SHAPE_COUNT;
+            shape_from = display_points.iter().map(|p| p.center).collect();
+            shape_target = shape_positions(shape_idx, &shape_base);
+            shape_t = 0.0;
+        }
+        if !data_mode && shape_t < 1.0 {
+            shape_t = (shape_t + dt / 1.4).min(1.0);
+            let t = shape_t * shape_t * (3.0 - 2.0 * shape_t);
+            let fl = shape_from.len().max(1);
+            let tl = shape_target.len().max(1);
+            for (i, p) in display_points.iter_mut().enumerate() {
+                let a = shape_from[i % fl];
+                let b = shape_target[i % tl];
+                p.center = a.lerp(b, t);
+            }
+            if shape_t >= 1.0 {
+                for (i, p) in display_points.iter_mut().enumerate() {
+                    p.center = shape_target[i % tl];
+                }
+            }
+            chunks = build_chunks(&display_points);
+        }
+
         // Day 4 hero presets: keys 1-4 retarget the damped camera
         for (key, idx) in [
             (KeyCode::Key1, 1u8),
@@ -1551,8 +1705,11 @@ async fn main() {
             for chunk in chunks.iter().take(active_chunks) {
                 draw_mesh(chunk);
             }
-            for chunk in fog_chunks.iter() {
-                draw_mesh(chunk);
+            // spiral haze only belongs to the spiral shape
+            if shape_idx == 0 {
+                for chunk in fog_chunks.iter() {
+                    draw_mesh(chunk);
+                }
             }
             gl_use_default_material();
         }
@@ -1618,7 +1775,7 @@ async fn main() {
                     } else if touch_seen {
                         "drag orbit · pinch zoom · double-tap reset"
                     } else {
-                        "drag orbit · wheel zoom · dbl-click reset · Space pause · 1-4 hero views"
+                        "drag orbit · wheel zoom · dbl-click reset · Space pause · 1-4 hero views · M morph"
                     }
                 ),
                 18.0 * ui,
@@ -1626,6 +1783,15 @@ async fn main() {
                 18.0 * ui,
                 Color::new(0.75, 0.8, 1.0, 0.9),
             );
+            if !data_mode && !live_movies {
+                draw_text(
+                    &format!("shape: {} · press M to morph", shape_name(shape_idx)),
+                    18.0 * ui,
+                    76.0 * ui,
+                    16.0 * ui,
+                    Color::new(0.55, 0.62, 0.9, 0.9),
+                );
+            }
             if live_movies {
                 let min_rating = bridge::stat(bridge::STAT_MIN_RATING);
                 let rating_suffix = if min_rating > 0.0 {
