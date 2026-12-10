@@ -1,0 +1,146 @@
+{
+ "neurons": 139255,
+ "pairs": 2700513,
+ "total_synapses": 34153566,
+ "super_classes": [
+  {
+   "name": "optic",
+   "count": 77873,
+   "color": [
+    1,
+    0.78,
+    0.25
+   ],
+   "hub_idx": 91297,
+   "hub_root": 720575940628908500,
+   "hub_out_synapses": 92957,
+   "hub_out_partners": 6211
+  },
+  {
+   "name": "sensory_ascending",
+   "count": 612,
+   "color": [
+    0.3,
+    0.85,
+    1
+   ],
+   "hub_idx": 6447,
+   "hub_root": 720575940608787500,
+   "hub_out_synapses": 645,
+   "hub_out_partners": 22
+  },
+  {
+   "name": "central",
+   "count": 32381,
+   "color": [
+    1,
+    0.4,
+    0.75
+   ],
+   "hub_idx": 67232,
+   "hub_root": 720575940624547600,
+   "hub_out_synapses": 59464,
+   "hub_out_partners": 2761
+  },
+  {
+   "name": "sensory",
+   "count": 16938,
+   "color": [
+    0.45,
+    0.95,
+    0.45
+   ],
+   "hub_idx": 11910,
+   "hub_root": 720575940611643000,
+   "hub_out_synapses": 2409,
+   "hub_out_partners": 64
+  },
+  {
+   "name": "descending",
+   "count": 1305,
+   "color": [
+    1,
+    0.55,
+    0.2
+   ],
+   "hub_idx": 66529,
+   "hub_root": 720575940624402200,
+   "hub_out_synapses": 7263,
+   "hub_out_partners": 418
+  },
+  {
+   "name": "visual_projection",
+   "count": 7684,
+   "color": [
+    0.65,
+    0.5,
+    1
+   ],
+   "hub_idx": 69468,
+   "hub_root": 720575940624973800,
+   "hub_out_synapses": 10593,
+   "hub_out_partners": 223
+  },
+  {
+   "name": "visual_centrifugal",
+   "count": 522,
+   "color": [
+    0.25,
+    0.55,
+    1
+   ],
+   "hub_idx": 15995,
+   "hub_root": 720575940612976500,
+   "hub_out_synapses": 22389,
+   "hub_out_partners": 1660
+  },
+  {
+   "name": "ascending",
+   "count": 1750,
+   "color": [
+    1,
+    0.3,
+    0.3
+   ],
+   "hub_idx": 76949,
+   "hub_root": 720575940626462000,
+   "hub_out_synapses": 18803,
+   "hub_out_partners": 841
+  },
+  {
+   "name": "endocrine",
+   "count": 80,
+   "color": [
+    0.2,
+    0.9,
+    0.75
+   ],
+   "hub_idx": 107375,
+   "hub_root": 720575940632080400,
+   "hub_out_synapses": 82,
+   "hub_out_partners": 10
+  },
+  {
+   "name": "motor",
+   "count": 110,
+   "color": [
+    0.95,
+    0.65,
+    0.85
+   ],
+   "hub_idx": 95656,
+   "hub_root": 720575940629778600,
+   "hub_out_synapses": 3432,
+   "hub_out_partners": 78
+  }
+ ],
+ "hub": {
+  "neuron_idx": 91297,
+  "root_id": 720575940628908500,
+  "out_synapses": 92957,
+  "out_partners": 6211
+ },
+ "render_edges": 250000,
+ "render_edge_min_weight": 24,
+ "coord_note": "FAFB nm coords; world = (coord-center)*scale, z->up, y->depth; aspect preserved"
+}
