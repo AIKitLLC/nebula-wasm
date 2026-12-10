@@ -223,6 +223,47 @@ fn touch_self_test() {
     println!("TOUCH TEST PASS aspect_fit(1.0)={:.4} aspect_fit(0.5)={:.4}", aspect_fit(1.0), aspect_fit(0.5));
 }
 
+// ---- Day 4 hero pack: cinematic preset views + intro fly-in ----
+// Presets only move the damped camera targets (t_yaw/t_pitch/t_dist);
+// the existing exp damping (k = 1-exp(-7dt)) tweens the camera there,
+// so a preset press is a smooth flight, not a cut. All values respect
+// the interactive clamps (pitch [-1.35, 1.35], dist [6, 34]).
+const HERO_HOME: (f32, f32, f32) = (0.6, 0.45, 17.0);
+fn hero_preset(idx: u8) -> Option<(f32, f32, f32)> {
+    match idx {
+        1 => Some(HERO_HOME),              // home three-quarter view
+        2 => Some((0.6, 0.16, 7.5)),       // core dive: close, near disk plane
+        3 => Some((0.6, 0.04, 19.0)),      // edge-on: disk as a line
+        4 => Some((0.6, 1.30, 20.0)),      // top-down: spiral from above
+        _ => None,
+    }
+}
+// Intro: the camera starts far/high/sideways and the same damping
+// flies it into HERO_HOME on load; any drag/wheel input retargets
+// immediately, so the intro never fights the user.
+fn hero_intro_start() -> (f32, f32, f32) {
+    (-0.9, 1.02, 33.0)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn hero_self_test() {
+    for idx in 1..=4u8 {
+        let (y, p, d) = hero_preset(idx).expect("preset exists");
+        assert!(p >= -1.35 && p <= 1.35, "preset {idx} pitch in clamp");
+        assert!(d >= 6.0 && d <= 34.0, "preset {idx} dist in clamp");
+        assert!(y.is_finite());
+    }
+    assert!(hero_preset(0).is_none() && hero_preset(5).is_none());
+    assert_eq!(hero_preset(1), Some(HERO_HOME));
+    let (iy, ip, id) = hero_intro_start();
+    assert!(id > HERO_HOME.2 && ip > HERO_HOME.1 && iy != HERO_HOME.0);
+    assert!(ip <= 1.35 && id <= 34.0, "intro start inside clamps");
+    // core dive is the closest preset; top-down the steepest
+    assert!(hero_preset(2).unwrap().2 < hero_preset(1).unwrap().2);
+    assert!(hero_preset(4).unwrap().1 > hero_preset(3).unwrap().1);
+    println!("HERO TEST PASS intro=({:.2},{:.2},{:.1}) presets=4", iy, ip, id);
+}
+
 fn generate_points() -> Vec<GalaxyPoint> {
     let mut rng: u64 = 0x9e37_79b9_7f4a_7c15;
     let golden = 2.399_963_1_f32;
@@ -1125,6 +1166,7 @@ async fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("NEBULA_TOUCH_TEST").is_ok() {
         touch_self_test();
+        hero_self_test();
     }
 
     // LIVE player mode: the hosting page registered the rulite bridge
@@ -1234,9 +1276,19 @@ async fn main() {
     // nebula haze (procedural galaxy only)
     let fog_chunks = if !data_mode { build_chunks(&generate_fog()) } else { Vec::new() };
 
-    // camera orbit state (damped)
-    let (mut yaw, mut pitch, mut dist) = (0.6_f32, 0.45_f32, 17.0_f32);
-    let (mut t_yaw, mut t_pitch, mut t_dist) = (yaw, pitch, dist);
+    // camera orbit state (damped). Day 4: start at the hero intro
+    // position; targets are HERO_HOME, so the damping flies the
+    // camera in on load. NEBULA_TEST_PRESET=<1-4> (native only) pins
+    // both current and target to a preset for screenshot checks.
+    let (mut yaw, mut pitch, mut dist) = hero_intro_start();
+    let (mut t_yaw, mut t_pitch, mut t_dist) = HERO_HOME;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(s) = std::env::var("NEBULA_TEST_PRESET") {
+        if let Some(p) = s.parse::<u8>().ok().and_then(hero_preset) {
+            (yaw, pitch, dist) = p;
+            (t_yaw, t_pitch, t_dist) = p;
+        }
+    }
     let mut angle = 0.0_f32;
     let mut paused = false;
     let mut show_debug = true;
@@ -1351,6 +1403,23 @@ async fn main() {
         }
         if is_key_pressed(KeyCode::H) {
             show_debug = !show_debug;
+        }
+        // Day 4 hero presets: keys 1-4 retarget the damped camera
+        for (key, idx) in [
+            (KeyCode::Key1, 1u8),
+            (KeyCode::Key2, 2),
+            (KeyCode::Key3, 3),
+            (KeyCode::Key4, 4),
+        ] {
+            if is_key_pressed(key) {
+                if let Some((y, p, d)) = hero_preset(idx) {
+                    t_yaw = y;
+                    t_pitch = p;
+                    t_dist = d;
+                    fling_yaw = 0.0;
+                    fling_pitch = 0.0;
+                }
+            }
         }
 
         // damping
@@ -1549,7 +1618,7 @@ async fn main() {
                     } else if touch_seen {
                         "drag orbit · pinch zoom · double-tap reset"
                     } else {
-                        "drag orbit · wheel zoom · dbl-click reset · Space pause"
+                        "drag orbit · wheel zoom · dbl-click reset · Space pause · 1-4 hero views"
                     }
                 ),
                 18.0 * ui,
