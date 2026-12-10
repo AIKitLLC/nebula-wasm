@@ -170,6 +170,59 @@ fn generate_fog() -> Vec<GalaxyPoint> {
         .collect()
 }
 
+// ---- Day 3 mobile/touch helpers (pure, unit-testable) ----
+// Camera fovy is 45 deg (macroquad Camera3D default), so at the home
+// distance 17.0 the visible half-height is 17*tan(22.5deg) = 7.04 world
+// units. The galaxy disk radius is 9.5; in landscape (aspect >= ~1.5)
+// the half-width 7.04*aspect already covers it, but in portrait the
+// disk is cropped hard. aspect_fit returns the distance multiplier
+// that restores a 10.5-unit half-width (disk + margin), clamped so
+// landscape/desktop is untouched (1.0) and extreme portrait phones
+// (aspect ~0.46) cap at 3.2x.
+fn aspect_fit(aspect: f32) -> f32 {
+    if !aspect.is_finite() || aspect <= 0.0 {
+        return 1.0;
+    }
+    (10.5 / (17.0 * 0.414_213_56 * aspect)).clamp(1.0, 3.2)
+}
+
+// A double-tap: two touch starts within 350 ms and 60 px of each other.
+fn is_double_tap(last_t: f64, last_pos: Vec2, now: f64, pos: Vec2) -> bool {
+    last_t > 0.0 && now - last_t < 0.35 && (pos - last_pos).length() < 60.0
+}
+
+// Touch drag gain unified with the mouse: the mouse path consumes
+// macroquad's normalized delta (full screen width = 1.0) with gain
+// 2.6/2.2, so touch pixel deltas are divided by the screen size first
+// — the same swipe rotates the same amount on a 360 px phone and a
+// 1280 px tablet (the old fixed 0.006 rad/px did not).
+fn touch_gain_yaw(d_px: f32, screen_w: f32) -> f32 {
+    if screen_w <= 0.0 { 0.0 } else { d_px / screen_w * 2.6 }
+}
+fn touch_gain_pitch(d_px: f32, screen_h: f32) -> f32 {
+    if screen_h <= 0.0 { 0.0 } else { d_px / screen_h * 2.2 }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn touch_self_test() {
+    // aspect_fit: landscape untouched, portrait pulls back
+    assert!((aspect_fit(16.0 / 9.0) - 1.0).abs() < 1e-6);
+    assert!((aspect_fit(1.0) - 1.4915).abs() < 0.001);
+    assert!((aspect_fit(0.5) - 2.9831).abs() < 0.001);
+    assert!((aspect_fit(0.46) - 3.2).abs() < 1e-6); // clamped
+    assert!((aspect_fit(0.0) - 1.0).abs() < 1e-6);
+    // double-tap window + radius
+    assert!(is_double_tap(1.0, vec2(100.0, 100.0), 1.30, vec2(120.0, 110.0)));
+    assert!(!is_double_tap(1.0, vec2(100.0, 100.0), 1.40, vec2(120.0, 110.0)));
+    assert!(!is_double_tap(1.0, vec2(100.0, 100.0), 1.30, vec2(300.0, 110.0)));
+    assert!(!is_double_tap(-1.0, vec2(0.0, 0.0), 0.1, vec2(0.0, 0.0)));
+    // unified gain: full-width swipe = 2.6 rad at any resolution
+    assert!((touch_gain_yaw(360.0, 360.0) - 2.6).abs() < 1e-6);
+    assert!((touch_gain_yaw(1280.0, 1280.0) - 2.6).abs() < 1e-6);
+    assert!((touch_gain_pitch(800.0, 800.0) - 2.2).abs() < 1e-6);
+    println!("TOUCH TEST PASS aspect_fit(1.0)={:.4} aspect_fit(0.5)={:.4}", aspect_fit(1.0), aspect_fit(0.5));
+}
+
 fn generate_points() -> Vec<GalaxyPoint> {
     let mut rng: u64 = 0x9e37_79b9_7f4a_7c15;
     let golden = 2.399_963_1_f32;
@@ -1035,11 +1088,24 @@ fn rt_pass(rt: &RenderTarget, src: &Texture2D, w: f32, h: f32) {
 }
 
 fn window_conf() -> macroquad::conf::Conf {
+    // Native-only test hook (Day 3): NEBULA_WINDOW=<w>x<h> sizes the
+    // window for portrait/mobile screenshots; wasm ignores it (the
+    // canvas fills the page there).
+    #[cfg(not(target_arch = "wasm32"))]
+    let (win_w, win_h) = std::env::var("NEBULA_WINDOW")
+        .ok()
+        .and_then(|s| {
+            let mut it = s.split('x');
+            Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+        })
+        .unwrap_or((1280, 720));
+    #[cfg(target_arch = "wasm32")]
+    let (win_w, win_h) = (1280, 720);
     macroquad::conf::Conf {
         miniquad_conf: macroquad::miniquad::conf::Conf {
             window_title: "NEBULA".to_owned(),
-            window_width: 1280,
-            window_height: 720,
+            window_width: win_w,
+            window_height: win_h,
             ..Default::default()
         },
         // Option A (Tony, 2026-12-09): macroquad's default per-drawcall cap
@@ -1054,6 +1120,13 @@ fn window_conf() -> macroquad::conf::Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
+    // Day 3 native self-test hook (not compiled into the wasm ship):
+    // NEBULA_TOUCH_TEST=1 verifies the pure touch/aspect helpers.
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("NEBULA_TOUCH_TEST").is_ok() {
+        touch_self_test();
+    }
+
     // LIVE player mode: the hosting page registered the rulite bridge
     // (a real rulite WASM engine lives in the page) — frames come from
     // live queries, not files. Probed first; absent bridge -> 0.
@@ -1170,6 +1243,12 @@ async fn main() {
     let mut last_click = -1.0_f64;
     let mut prev_pinch: Option<f32> = None;
     let mut prev_touch: Option<Vec2> = None;
+    // Day 3: double-tap reset + fling inertia + touch-aware help text
+    let mut last_tap_t = -1.0_f64;
+    let mut last_tap_pos = Vec2::ZERO;
+    let mut fling_yaw = 0.0_f32; // rad/s, applied while no finger is down
+    let mut fling_pitch = 0.0_f32;
+    let mut touch_seen = false;
 
     // auto-quality state
     let mut quality = 0_usize;
@@ -1195,13 +1274,39 @@ async fn main() {
             t_dist = (t_dist - wheel * 1.4).clamp(6.0, 34.0);
         }
         let touches = touches();
+        if !touches.is_empty() {
+            touch_seen = true;
+        }
         if touches.len() == 1 {
             let t = touches[0].clone();
+            if t.phase == TouchPhase::Started {
+                // double-tap resets the camera (touch twin of dbl-click)
+                if is_double_tap(last_tap_t, last_tap_pos, now, t.position) {
+                    t_yaw = 0.6;
+                    t_pitch = 0.45;
+                    t_dist = 17.0;
+                    fling_yaw = 0.0;
+                    fling_pitch = 0.0;
+                    last_tap_t = -1.0;
+                } else {
+                    last_tap_t = now;
+                    last_tap_pos = t.position;
+                }
+                fling_yaw = 0.0;
+                fling_pitch = 0.0;
+            }
             if t.phase == TouchPhase::Moved {
                 if let Some(prev) = prev_touch {
                     let d = t.position - prev;
-                    t_yaw -= d.x * 0.006;
-                    t_pitch = (t_pitch + d.y * 0.005).clamp(-1.35, 1.35);
+                    let dyaw = touch_gain_yaw(d.x, screen_width());
+                    let dpitch = touch_gain_pitch(d.y, screen_height());
+                    t_yaw -= dyaw;
+                    t_pitch = (t_pitch + dpitch).clamp(-1.35, 1.35);
+                    // fling velocity (rad/s), smoothed; released below
+                    if dt > 0.0 {
+                        fling_yaw = fling_yaw * 0.6 + (-dyaw / dt) * 0.4;
+                        fling_pitch = fling_pitch * 0.6 + (dpitch / dt) * 0.4;
+                    }
                 }
             }
             prev_touch = Some(t.position);
@@ -1212,9 +1317,25 @@ async fn main() {
                 t_dist = (t_dist - (p - prev) * 0.03).clamp(6.0, 34.0);
             }
             prev_pinch = Some(p);
+            fling_yaw = 0.0;
+            fling_pitch = 0.0;
         } else {
             prev_pinch = None;
             prev_touch = None;
+            // fling inertia: a released swipe keeps orbiting, decaying
+            // exponentially (~0.35 s half-life feel via exp(-3dt))
+            if fling_yaw.abs() > 0.01 || fling_pitch.abs() > 0.01 {
+                if !is_mouse_button_down(MouseButton::Left) {
+                    t_yaw += fling_yaw * dt;
+                    t_pitch = (t_pitch + fling_pitch * dt).clamp(-1.35, 1.35);
+                    let decay = (-3.0 * dt).exp();
+                    fling_yaw *= decay;
+                    fling_pitch *= decay;
+                } else {
+                    fling_yaw = 0.0;
+                    fling_pitch = 0.0;
+                }
+            }
         }
         // double-click / double-tap resets the camera
         if is_mouse_button_pressed(MouseButton::Left) {
@@ -1337,10 +1458,13 @@ async fn main() {
         let rt = scene_target.as_ref().unwrap();
         let (bright_rt, blur_a, blur_b) = bloom_targets.as_ref().unwrap();
 
+        // Day 3: portrait/narrow screens pull the camera back so the
+        // whole disk stays in frame (aspect_fit = 1.0 in landscape).
+        let fit_dist = dist * aspect_fit(if h > 0.0 { w / h } else { 1.0 });
         let cam_pos = vec3(
-            dist * pitch.cos() * yaw.sin(),
-            dist * pitch.sin(),
-            dist * pitch.cos() * yaw.cos(),
+            fit_dist * pitch.cos() * yaw.sin(),
+            fit_dist * pitch.sin(),
+            fit_dist * pitch.cos() * yaw.cos(),
         );
         {
             let mut cam = Camera3D {
@@ -1399,6 +1523,8 @@ async fn main() {
         gl_use_default_material();
 
         if show_debug {
+            // Day 3: shrink overlay type on narrow (phone) screens
+            let ui = (w.min(h) / 800.0).clamp(0.62, 1.0);
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
@@ -1407,16 +1533,28 @@ async fn main() {
                 } else {
                     "NEBULA v0"
                 },
-                18.0,
-                30.0,
-                26.0,
+                18.0 * ui,
+                30.0 * ui,
+                26.0 * ui,
                 WHITE,
             );
             draw_text(
-                &format!("FPS {} · {} points · drag orbit · wheel zoom · dbl-click reset · Space pause", fps as i32, active_points),
-                18.0,
-                54.0,
-                18.0,
+                &format!(
+                    "FPS {} · {} points · {}",
+                    fps as i32,
+                    active_points,
+                    if w < 640.0 {
+                        // short form: the long help line overflows phones
+                        if touch_seen { "drag orbit · pinch zoom · 2x-tap reset" } else { "drag orbit · pinch zoom" }
+                    } else if touch_seen {
+                        "drag orbit · pinch zoom · double-tap reset"
+                    } else {
+                        "drag orbit · wheel zoom · dbl-click reset · Space pause"
+                    }
+                ),
+                18.0 * ui,
+                54.0 * ui,
+                18.0 * ui,
                 Color::new(0.75, 0.8, 1.0, 0.9),
             );
             if live_movies {
@@ -1459,9 +1597,9 @@ async fn main() {
                         votes_suffix,
                         last_query_ms
                     ),
-                    18.0,
-                    76.0,
-                    16.0,
+                    18.0 * ui,
+                    76.0 * ui,
+                    16.0 * ui,
                     Color::new(0.55, 0.62, 0.9, 0.9),
                 );
             }

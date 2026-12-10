@@ -1,0 +1,42 @@
+{
+ "sections_cols.bin": {
+  "raw": 3390640,
+  "shipped": 494466,
+  "gz": true
+ },
+ "edges_cols.bin": {
+  "raw": 1437104,
+  "shipped": 163107,
+  "gz": true
+ },
+ "edges_in_cols.bin": {
+  "raw": 958072,
+  "shipped": 160176,
+  "gz": true
+ },
+ "postings_u32.bin": {
+  "raw": 67866480,
+  "shipped": 19817954,
+  "gz": true
+ },
+ "vocab.json": {
+  "raw": 830934,
+  "shipped": 319304,
+  "gz": true
+ },
+ "corpus.bin": {
+  "raw": 166329008,
+  "shipped": 38062165,
+  "gz": true
+ },
+ "law-meta.json": {
+  "raw": 6484510,
+  "shipped": 1574632,
+  "gz": true
+ },
+ "constitution.json": {
+  "raw": 47134,
+  "shipped": 47134,
+  "gz": false
+ }
+}

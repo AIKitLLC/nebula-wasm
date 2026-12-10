@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEBULA × Luật Mỹ — US Code + Hiến pháp trên rulite</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #05060f; color: #dfe6ff;
+    font: 15px/1.6 system-ui, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 18px 90px; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  h2 { font-size: 18px; margin: 0 0 10px; }
+  .sub { color: #8b96c9; }
+  .panel { background: rgba(13,17,38,.72); border: 1px solid #26305e; border-radius: 10px;
+    padding: 16px 18px; margin: 18px 0; }
+  .panel.err { border-color: #5e2630; color: #ff9a9a; }
+  a { color: #8fb4ff; }
+  button { background: #1b2450; color: #dfe6ff; border: 1px solid #33448a; border-radius: 8px;
+    padding: 8px 14px; font: 14px system-ui, sans-serif; cursor: pointer; }
+  button:hover { background: #243064; }
+  button:disabled { opacity: .5; cursor: wait; }
+  input[type=text] { background: #0a0e24; color: #dfe6ff; border: 1px solid #33448a;
+    border-radius: 8px; padding: 9px 12px; font: 15px system-ui, sans-serif; width: min(560px, 100%);
+    box-sizing: border-box; }
+  .chips { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { font-size: 13px; padding: 5px 10px; border-radius: 999px; }
+  progress { width: 100%; height: 14px; accent-color: #5b83e6; }
+  .log { font: 13px/1.55 ui-monospace, monospace; color: #aebfff; white-space: pre-wrap; }
+  .res { border-top: 1px solid #26305e; padding: 10px 2px; }
+  .res .cite { font-weight: 700; color: #aebfff; cursor: pointer; }
+  .res .cite:hover { text-decoration: underline; }
+  .res .head { color: #dfe6ff; }
+  .res .snip { color: #8b96c9; font-size: 14px; }
+  mark { background: #4d3a12; color: #ffd98a; padding: 0 2px; border-radius: 3px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { border-bottom: 1px solid #26305e; padding: 7px 8px; text-align: left; vertical-align: top; }
+  th { color: #aebfff; }
+  tr.hub { cursor: pointer; }
+  tr.hub:hover td { background: rgba(38,48,94,.35); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  #readerText { white-space: pre-wrap; font: 14px/1.65 ui-monospace, monospace; color: #c9d4ff;
+    background: #070a1c; border: 1px solid #26305e; border-radius: 8px; padding: 14px; max-height: 60vh; overflow: auto; }
+  .citelist { columns: 2; column-gap: 28px; font-size: 14px; }
+  .citelist div { break-inside: avoid; padding: 2px 0; }
+  .citelist .cite { color: #8fb4ff; cursor: pointer; }
+  .citelist .cite:hover { text-decoration: underline; }
+  .const-item { border-top: 1px solid #26305e; padding: 8px 2px; }
+  .const-item .cite { font-weight: 700; color: #aebfff; cursor: pointer; }
+  .const-item pre { white-space: pre-wrap; font: 14px/1.65 ui-monospace, monospace; color: #c9d4ff;
+    margin: 8px 0 4px; }
+  .note { color: #8b96c9; font-size: 13.5px; }
+  .timing { color: #7ee2a8; font-variant-numeric: tabular-nums; }
+  @media (max-width: 640px) { .citelist { columns: 1; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>NEBULA × Luật Mỹ — United States Code + Hiến pháp, chạy trên rulite</h1>
+  <div class="sub">Toàn bộ <b>60.512 điều luật liên bang</b> + <b>Hiến pháp Hoa Kỳ</b> (35 mục) =
+    <b>60.547 dòng, 26.342.051 từ</b> được nạp vào engine <b>rulite WASM</b> ngay trong trang này:
+    tìm kiếm toàn văn trên chỉ mục nghịch đảo của rulite, tra cứu điều luật và đồ thị trích dẫn
+    bằng các truy vấn điểm/dải (point/range) của engine — không có máy chủ nào phía sau.
+    Đồ thị trích dẫn của bộ luật được đo bằng <i>cùng một bộ máy</i> đã đo connectome não ruồi ở trang
+    <a href="../flybrain/">NEBULA × Não ruồi</a>.</div>
+
+  <div class="panel" id="loadPanel">
+    <h2>Dữ liệu luật (nạp lười, ~60,6 MB gzip)</h2>
+    <div class="note">Trang tĩnh này đọc được ngay; payload dữ liệu chỉ tải khi bạn tìm kiếm, mở một
+      điều luật hoặc bấm nút dưới đây. Giai đoạn 1 (~2,7 MB): bảng điều luật + cạnh trích dẫn + từ vựng.
+      Giai đoạn 2 (~57,9 MB): chỉ mục toàn văn (postings u32) + toàn văn 166 MB. Sau giải nén, dữ liệu
+      chiếm ~310 MB trong bộ nhớ của tab.</div>
+    <div style="margin:12px 0"><progress id="prog" value="0" max="100"></progress></div>
+    <div class="log" id="loadLog">Chưa tải dữ liệu.</div>
+    <div style="margin-top:10px"><button id="loadBtn">Tải dữ liệu luật ngay</button></div>
+  </div>
+
+  <div class="panel">
+    <h2>Tìm kiếm toàn văn trong toàn bộ US Code + Hiến pháp</h2>
+    <form id="searchForm">
+      <input type="text" id="q" placeholder="Ví dụ: cruel and unusual" autocomplete="off">
+      <button type="submit" id="searchBtn">Tìm</button>
+    </form>
+    <div class="chips" id="chips"></div>
+    <div class="note" style="margin-top:8px">Cụm từ được kiểm chứng là chuỗi con chính xác (exact substring)
+      trên các tài liệu ứng viên lấy từ chỉ mục nghịch đảo — không có chỉ mục vị trí, trang này nói rõ như vậy.
+      Một từ đơn thì tra thẳng danh sách postings của từ đó.</div>
+    <div id="searchMeta" style="margin-top:12px"></div>
+    <div id="results"></div>
+    <div style="margin-top:10px"><button id="moreBtn" style="display:none">Hiện thêm kết quả</button></div>
+  </div>
+
+  <div class="panel" id="reader" style="display:none">
+    <h2 id="readerCite"></h2>
+    <div class="sub" id="readerHead"></div>
+    <div id="readerMeta" style="margin:8px 0"></div>
+    <div id="readerCites"></div>
+    <div id="readerText" style="margin-top:12px"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Đồ thị trích dẫn: bộ luật vs não ruồi</h2>
+    <div class="note">Cùng giao thức đo (SCC exact bằng Kosaraju, BFS từ 2.000 nguồn ngẫu nhiên cùng seed):
+      luật là một <b>cây tham chiếu thưa, phần lớn một chiều</b>; não là một <b>lưới dày, gần như
+      hai chiều hoàn toàn</b>. Hai đồ thị chia sẻ toán học, không chia sẻ bản thể — so sánh này đo
+      <i>hình dạng mạng</i>, không hơn.</div>
+    <table style="margin-top:10px">
+      <tr><th>Chỉ số</th><th class="num">US Code</th><th class="num">Não ruồi (FlyWire)</th></tr>
+      <tr><td>Node</td><td class="num">60.547 section</td><td class="num">139.255 neuron</td></tr>
+      <tr><td>Cạnh có hướng</td><td class="num">59.879 trích dẫn</td><td class="num">2.700.513 cặp (export ≥5 synapse)</td></tr>
+      <tr><td>Bậc trung bình</td><td class="num">1,98</td><td class="num">38,8</td></tr>
+      <tr><td>Node bậc 0 (cô lập)</td><td class="num">52,2%</td><td class="num">3,6%</td></tr>
+      <tr><td>Thành phần liên thông mạnh lớn nhất</td><td class="num">7,40% (4.483)</td><td class="num">86,0% (97,2% ở bản đầy đủ)</td></tr>
+      <tr><td>Reciprocity (cặp hai chiều)</td><td class="num">11,58%</td><td class="num">13,98%</td></tr>
+      <tr><td>Đường đi có hướng trung bình</td><td class="num">9,56 hop</td><td class="num">4,52 hop (3,37 ở bản đầy đủ)</td></tr>
+      <tr><td>Top 1% node giữ</td><td class="num">33,3% trích dẫn vào</td><td class="num">— (rich club: 29,0% neuron có bậc &gt;37)</td></tr>
+    </table>
+    <h2 style="margin-top:18px">15 điều luật được trích dẫn nhiều nhất — “rich club” của bộ luật</h2>
+    <div class="note">Chủ yếu là hạ tầng luật hành chính (FOIA, APA, Privacy Act, ngân sách, lương)
+      và các điều định nghĩa — tương đương vị trí các neuron hub tích hợp trong não, ngoại trừ hub lớn
+      nhất của luật chỉ có 362 trích dẫn so với 92.957 synapse của hub não. Bấm vào một dòng để mở điều luật.</div>
+    <table style="margin-top:8px">
+      <tr><th>Điều luật</th><th>Nội dung</th><th class="num">Trích dẫn vào</th><th class="num">Trích dẫn ra</th></tr>
+      <tbody id="hubs"></tbody>
+    </table>
+    <div class="log" id="hubCheck" style="margin-top:8px"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Hiến pháp Hoa Kỳ — 35 mục</h2>
+    <div class="note">Lời mở đầu, 7 điều (Article) và 27 tu chính án (Amendment) — toàn văn lấy từ
+      trang chính thức của Thượng viện; phần này đọc được ngay, không cần tải payload lớn.</div>
+    <div id="constitution" style="margin-top:6px">Đang tải Hiến pháp…</div>
+  </div>
+
+  <div class="panel">
+    <h2>Nguồn dữ liệu &amp; phương pháp</h2>
+    <div class="note" style="font-size:14px;line-height:1.65">
+      <p><b>Nguồn:</b> US Code từ archive USLM chính thức của <b>Office of the Law Revision Counsel</b>
+      (Hạ viện Hoa Kỳ, uscode.house.gov), file <code>xml_uscAll@119-154.zip</code> — release point
+      <b>Public Law 119-154</b> (cập nhật tới 02/12/2026), 58 file XML, 698 MB chưa nén. Hiến pháp từ
+      trang chính thức của <b>Thượng viện Hoa Kỳ</b> (senate.gov). Luật liên bang Hoa Kỳ là
+      <b>public domain theo 17 USC §105</b>.</p>
+      <p><b>Trích dẫn được trích xuất thế nào:</b> cạnh chỉ lấy từ markup tham chiếu chéo USLM
+      <code>&lt;ref href="/us/usc/t…/s…"&gt;</code> nằm trong <i>văn bản có hiệu lực</i> của mỗi section,
+      <b>loại trừ toàn bộ cây &lt;note&gt;</b> (chú thích biên tập không phải là section trích dẫn).
+      Đếm chính xác: 415.272 ref trong văn bản có hiệu lực → 90.146 ref trỏ tới section USC → 865 đích
+      không còn tồn tại dưới dạng node → <b>59.879 cạnh đã khử trùng lặp</b> (111 tự-trích dẫn).
+      Để thấy quy mô của phần bị loại: 830.391 ref nằm trong &lt;note&gt; và <i>không</i> thành cạnh,
+      theo đúng thiết kế. Mọi khẳng định “bộ luật trích dẫn X” từ dataset này đều có nghĩa đúng như
+      định nghĩa trên — không hơn, không kém.</p>
+      <p><b>Engine:</b> rulite WASM (bản wasm-opt 336.804 B, dùng chung với các trang LIVE). Postings
+      lưu dạng cặp u32 (67,9 MB) thay vì f64 (135,7 MB) — chỉ mục lưu trữ giảm một nửa; giao nhau các
+      danh sách postings theo thứ tự nhỏ-trước. Số đo đầy đủ của bản ship: xem
+      <a href="../compare.html">compare.html §23</a>.</p>
+    </div>
+  </div>
+</main>
+
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← Trang chính</a>
+<a href="../compare.html" style="position:fixed;right:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">So sánh stack &amp; quyết định kỹ thuật ↗</a>
+
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+import { parseF64Cols, parseU32Postings, loadLawTables, loadPostings, makeLawSearch } from "./law-search.mjs";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (n) => n.toLocaleString("en-US");
+const dec = new TextDecoder();
+
+// ---------- payload loading (lazy, staged, with progress) ----------
+let sizes = null, totalGz = 0, gotGz = 0;
+let meta = null, engine = null, search = null, corpusAB = null, vocab = null;
+let stage1Promise = null, stage2Promise = null;
+
+function logLine(msg) { $("loadLog").textContent = msg; }
+async function fetchGz(name, label) {
+  const res = await fetch(name + ".gz");
+  if (!res.ok) throw new Error("fetch " + name + ".gz -> " + res.status);
+  if (!("DecompressionStream" in window)) throw new Error("Trình duyệt thiếu DecompressionStream — cần Chrome/Edge/Firefox/Safari bản mới.");
+  const reader = res.body.getReader();
+  const chunks = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value); gotGz += value.length;
+    $("prog").value = Math.min(100, Math.round(100 * gotGz / totalGz));
+    logLine(`Đang tải ${label}… ${(gotGz / 1e6).toFixed(1)} / ${(totalGz / 1e6).toFixed(1)} MB (gzip)`);
+  }
+  const blob = new Blob(chunks);
+  return await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+}
+
+async function ensureStage1() {
+  if (!stage1Promise) stage1Promise = (async () => {
+    const t0 = performance.now();
+    const [metaBuf, secBuf, edgeBuf, edgeInBuf, vocabBuf] = await Promise.all([
+      fetchGz("law-meta.json", "mục lục điều luật"), fetchGz("sections_cols.bin", "bảng sections"),
+      fetchGz("edges_cols.bin", "cạnh trích dẫn ra"), fetchGz("edges_in_cols.bin", "cạnh trích dẫn vào"),
+      fetchGz("vocab.json", "từ vựng FTS"),
+    ]);
+    meta = JSON.parse(dec.decode(metaBuf));
+    const vocabArr = JSON.parse(dec.decode(vocabBuf));
+    vocab = new Map(vocabArr.map((t, i) => [t, i]));
+    await init();
+    engine = new Engine();
+    const times = loadLawTables(engine, {
+      sectionsCols: parseF64Cols(secBuf, 7),
+      edgesCols: parseF64Cols(edgeBuf, 3),
+      edgesInCols: parseF64Cols(edgeInBuf, 2),
+      postings: null,
+    });
+    search = makeLawSearch(engine, vocab, docText);
+    logLine(`Giai đoạn 1 xong (${(performance.now() - t0).toFixed(0)} ms): sections ${times.sections.toFixed(0)} ms · citations ${(times.citations + times.citations_in).toFixed(0)} ms trong rulite. Đang chờ giai đoạn 2 cho tìm kiếm/toàn văn…`);
+    runHubCheck();
+  })();
+  return stage1Promise;
+}
+
+async function ensureStage2() {
+  await ensureStage1();
+  if (!stage2Promise) stage2Promise = (async () => {
+    const t0 = performance.now();
+    const [postBuf, corpBuf] = await Promise.all([
+      fetchGz("postings_u32.bin", "chỉ mục toàn văn"), fetchGz("corpus.bin", "toàn văn bộ luật"),
+    ]);
+    corpusAB = corpBuf;
+    const postingsMs = loadPostings(engine, parseU32Postings(postBuf));
+    logLine(`Đã tải xong toàn bộ dữ liệu (${(performance.now() - t0).toFixed(0)} ms cho giai đoạn 2; postings nạp ${postingsMs.toFixed(0)} ms). Tìm kiếm và đọc toàn văn sẵn sàng.`);
+    $("prog").value = 100;
+  })();
+  return stage2Promise;
+}
+
+function docText(d) {
+  const m = meta[d];
+  return dec.decode(new Uint8Array(corpusAB, m.o, m.l));
+}
+
+// ---------- citation graph: live group_by check + hubs ----------
+const HUBS = [
+  [1812, "5 USC 552", 362, 3, "FOIA — thông tin công khai; quy tắc, ý kiến, quyết định của cơ quan"],
+  [37763, "31 USC 1105", 292, 11, "Nội dung ngân sách và việc trình lên Quốc hội"],
+  [1815, "5 USC 553", 241, 1, "APA — quy trình ban hành quy định (rule making)"],
+  [33079, "25 USC 5304", 215, 5, "Định nghĩa (Đạo luật Tự quyết và Hỗ trợ Giáo dục của người bản địa)"],
+  [48444, "42 USC 4321", 209, 0, "NEPA — tuyên bố mục đích của Quốc hội"],
+  [24565, "20 USC 1001", 206, 2, "Định nghĩa chung về cơ sở giáo dục đại học"],
+  [6505, "8 USC 1101", 194, 32, "Định nghĩa (luật nhập cư và quốc tịch)"],
+  [1984, "5 USC 3109", 185, 3, "Thuê chuyên gia và tư vấn; dịch vụ tạm thời"],
+  [33624, "26 USC 501", 184, 4, "Miễn thuế cho tổ chức, một số quỹ tín thác"],
+  [2348, "5 USC 5703", 182, 0, "Công tác phí, chi phí đi lại và vận chuyển"],
+  [12121, "12 USC 1813", 180, 10, "Định nghĩa (FDIC / ngân hàng)"],
+  [44210, "41 USC 6101", 127, 1, "Yêu cầu quảng cáo trong mua sắm của chính phủ liên bang"],
+  [6848, "10 USC 101", 121, 18, "Định nghĩa (lực lượng vũ trang)"],
+  [1813, "5 USC 552a", 120, 7, "Đạo luật Quyền riêng tư — hồ sơ về cá nhân"],
+  [2216, "5 USC 5332", 120, 1, "Bảng lương chung (The General Schedule)"],
+];
+$("hubs").innerHTML = HUBS.map(([doc, cite, inn, out, desc]) =>
+  `<tr class="hub" data-doc="${doc}"><td><b>${esc(cite)}</b></td><td>${esc(desc)}</td><td class="num">${inn}</td><td class="num">${out}</td></tr>`).join("");
+document.querySelectorAll("tr.hub").forEach((tr) =>
+  tr.addEventListener("click", () => openSection(+tr.dataset.doc)));
+
+function runHubCheck() {
+  try {
+    const t0 = performance.now();
+    const gb = search.mostCited();
+    const ms = performance.now() - t0;
+    const keys = Array.from(gb.keys), counts = Array.from(gb.counts);
+    let topDoc = -1, topN = -1;
+    keys.forEach((k, i) => { if (counts[i] > topN) { topN = counts[i]; topDoc = k; } });
+    $("hubCheck").textContent =
+      `Kiểm chứng trực tiếp bằng rulite: group_by trên toàn bộ 59.879 cạnh (citations_in) — ${ms.toFixed(2)} ms · hub lớn nhất = ${meta[topDoc].c} (${topN} trích dẫn vào).`;
+  } catch (e) { /* engine chưa sẵn sàng */ }
+}
+
+// ---------- section reader ----------
+let currentDoc = -1;
+async function openSection(doc) {
+  currentDoc = doc;
+  await ensureStage1();
+  const m = meta[doc];
+  $("reader").style.display = "block";
+  $("readerCite").textContent = m.c;
+  $("readerHead").textContent = m.h;
+  $("reader").scrollIntoView({ behavior: "smooth", block: "start" });
+  const s = search;
+  const tA = performance.now(); const out = Array.from(s.outCitations(doc)); const msOut = performance.now() - tA;
+  const tB = performance.now(); const inn = Array.from(s.inCitations(doc)); const msIn = performance.now() - tB;
+  const tC = performance.now(); const words = s.pointWords(doc); const msPt = performance.now() - tC;
+  $("readerMeta").innerHTML =
+    `${fmt(words)} từ <span class="timing">(point lookup ${msPt.toFixed(3)} ms)</span> · ` +
+    `trích dẫn ra: ${out.length} <span class="timing">(${msOut.toFixed(3)} ms)</span> · ` +
+    `được trích dẫn bởi: ${inn.length} <span class="timing">(${msIn.toFixed(3)} ms)</span>`;
+  const citeList = (docs, empty) => docs.length === 0
+    ? `<div class="note">${empty}</div>`
+    : `<div class="citelist">${docs.map((d) => `<div><span class="cite" data-doc="${d}">${esc(meta[d].c)}</span> — ${esc(meta[d].h)}</div>`).join("")}</div>`;
+  $("readerCites").innerHTML =
+    `<div style="margin-top:6px"><b>Điều này trích dẫn:</b>${citeList(out, "không trích dẫn section nào trong văn bản có hiệu lực.")}</div>` +
+    `<div style="margin-top:8px"><b>Được trích dẫn bởi:</b>${citeList(inn, "không section nào trích dẫn điều này trong văn bản có hiệu lực.")}</div>`;
+  $("readerCites").querySelectorAll(".cite").forEach((el) =>
+    el.addEventListener("click", () => openSection(+el.dataset.doc)));
+  $("readerText").textContent = "Đang tải toàn văn…";
+  await ensureStage2();
+  if (currentDoc === doc) $("readerText").textContent = docText(doc);
+}
+
+// ---------- search ----------
+const EXAMPLES = ["cruel and unusual", "right of the people", "interstate commerce", "equal protection of the laws", "probable cause"];
+$("chips").innerHTML = EXAMPLES.map((p) => `<button type="button" class="chip" data-q="${esc(p)}">${esc(p)}</button>`).join("");
+document.querySelectorAll(".chip").forEach((ch) =>
+  ch.addEventListener("click", () => { $("q").value = ch.dataset.q; $("searchForm").requestSubmit(); }));
+
+let lastHits = [], lastNeedle = "", shown = 0;
+function snippet(d) {
+  const text = docText(d);
+  const i = text.toLowerCase().indexOf(lastNeedle);
+  if (i < 0) return esc(text.slice(0, 180)) + "…";
+  const a = Math.max(0, i - 90), b = Math.min(text.length, i + lastNeedle.length + 90);
+  return (a > 0 ? "…" : "") + esc(text.slice(a, i)) +
+    "<mark>" + esc(text.slice(i, i + lastNeedle.length)) + "</mark>" +
+    esc(text.slice(i + lastNeedle.length, b)) + (b < text.length ? "…" : "");
+}
+function renderMore() {
+  const chunk = lastHits.slice(shown, shown + 100);
+  const html = chunk.map((d) =>
+    `<div class="res"><span class="cite" data-doc="${d}">${esc(meta[d].c)}</span> <span class="head">${esc(meta[d].h)}</span>` +
+    `<div class="snip">${snippet(d)}</div></div>`).join("");
+  $("results").insertAdjacentHTML("beforeend", html);
+  shown += chunk.length;
+  $("results").querySelectorAll(".cite").forEach((el) => {
+    if (!el.dataset.bound) { el.dataset.bound = "1"; el.addEventListener("click", () => openSection(+el.dataset.doc)); }
+  });
+  $("moreBtn").style.display = shown < lastHits.length ? "inline-block" : "none";
+}
+$("moreBtn").addEventListener("click", renderMore);
+
+$("searchForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const q = $("q").value.trim().replace(/\s+/g, " ");
+  if (!q) return;
+  $("searchBtn").disabled = true;
+  try {
+    await ensureStage2();
+    const t0 = performance.now();
+    const r = search.phraseSearch(q);
+    const total = performance.now() - t0;
+    lastHits = r.hits; lastNeedle = q.toLowerCase(); shown = 0;
+    $("results").innerHTML = "";
+    $("searchMeta").innerHTML =
+      `<b>${fmt(r.hits.length)} kết quả</b> cho “${esc(q)}” · tổng <span class="timing">${total.toFixed(1)} ms</span> ` +
+      `(fetch postings ${r.parts.fetch.toFixed(2)} ms · giao danh sách ${r.parts.intersect.toFixed(2)} ms · ` +
+      `kiểm chứng chuỗi con ${r.parts.verify.toFixed(1)} ms · ${fmt(r.candidates)} tài liệu ứng viên)`;
+    renderMore();
+  } catch (e) {
+    $("searchMeta").innerHTML = `<span style="color:#ff9a9a">Lỗi: ${esc(e.message)}</span>`;
+  } finally { $("searchBtn").disabled = false; }
+});
+
+$("loadBtn").addEventListener("click", async () => {
+  $("loadBtn").disabled = true;
+  try { await ensureStage2(); } catch (e) { logLine("Lỗi tải dữ liệu: " + e.message); }
+  $("loadBtn").disabled = false;
+});
+
+// ---------- constitution (small, eager) ----------
+(async () => {
+  try {
+    const cons = await (await fetch("constitution.json")).json();
+    $("constitution").innerHTML = cons.map((c, i) =>
+      `<div class="const-item"><span class="cite" data-i="${i}">${esc(c.cite)}</span> <span class="note">(${fmt(c.words)} từ)</span><pre id="cons-${i}" style="display:none"></pre></div>`).join("");
+    document.querySelectorAll(".const-item .cite").forEach((el) =>
+      el.addEventListener("click", () => {
+        const pre = $("cons-" + el.dataset.i);
+        if (!pre.textContent) pre.textContent = cons[+el.dataset.i].text;
+        pre.style.display = pre.style.display === "none" ? "block" : "none";
+      }));
+  } catch (e) { $("constitution").textContent = "Không tải được Hiến pháp: " + e.message; }
+})();
+
+// payload size table for the progress denominator
+(async () => {
+  try {
+    sizes = await (await fetch("payload_sizes.json")).json();
+    totalGz = Object.values(sizes).reduce((a, s) => a + s.shipped, 0);
+  } catch (e) { totalGz = 60638938; }
+})();
+</script>
+</body>
+</html>
