@@ -53,6 +53,11 @@
   Bấm một thể loại: trang <b>query lại engine tại chỗ</b> (group_by + slice) và galaxy morph sang
   cụm đó — không có file điểm nào được tải sẵn.</div>
   <div id="querystat" style="margin-top:6px;color:#aebfff">Đang tải engine…</div>
+  <div style="margin-top:8px;display:flex;align-items:center;gap:8px">
+    <span style="flex:none">Rating tối thiểu</span>
+    <input id="minrating" type="range" min="0" max="9" step="0.5" value="0" style="flex:1;accent-color:#4a63c8">
+    <span id="minratinglabel" style="flex:none;color:#aebfff;min-width:74px;text-align:right">mọi rating</span>
+  </div>
   <div id="genres" style="margin-top:8px"></div>
   <div style="margin-top:8px;color:#aebfff;font-weight:600">Top 10 theo số votes</div>
   <div id="top10"></div>
@@ -71,6 +76,8 @@ let engine = null, totalRows = 0, bootMs = 0, lastBuildMs = 0;
 let genreCol = null, votesCol = null, ratingCol = null, ranked = null, genreNames = [];
 let colourById = null; // genre id -> legend dot colour (from meta.json)
 let selectedGenre = -1;
+let minRating = 0; // rating filter (0 = off); read by buildFor on rebuild
+let viewRev = 0;   // bumped on any view-param change; Rust polls it via rulite_stat(7)
 
 function refreshAggregates() {
   const aggR = engine.group_by("movies", 0, 2);
@@ -97,12 +104,19 @@ function buildFor(genre, dstPtr, capFloats) {
   genreCol = engine.slice_values("movies", 0, totalRows, 0);
   votesCol = engine.slice_values("movies", 0, totalRows, 1);
   ratingCol = engine.slice_values("movies", 0, totalRows, 2);
-  const pts = buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter: genre });
+  const pts = buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter: genre, minRating });
   lastBuildMs = performance.now() - a;
   const view = new Float32Array(wasm_memory.buffer, dstPtr, capFloats);
   view.set(pts.subarray(0, Math.min(pts.length, capFloats)));
   // stats line
-  if (genre < 0) {
+  if (minRating > 0) {
+    // Filtered view: the displayed count is the exact survivor count of
+    // the build above (cross-checked in the Node harness against an
+    // independent JS count and the engine's own filter_count_sum).
+    statEl.textContent = (genre < 0 ? "Tất cả thể loại" : genreNames[genre]) +
+      " · ★ ≥ " + minRating.toFixed(1) + " · " + (pts.length / 8).toLocaleString("en-US") +
+      " phim · query " + lastBuildMs.toFixed(2) + " ms";
+  } else if (genre < 0) {
     statEl.textContent = "Tất cả thể loại · " + totalRows.toLocaleString("en-US") +
       " phim · query " + lastBuildMs.toFixed(2) + " ms";
   } else {
@@ -131,6 +145,14 @@ function renderGenreButtons() {
   box.appendChild(mk(-1, "Tất cả thể loại", totalRows, null));
   for (const g of ranked) box.appendChild(mk(g.id, g.name, g.count, g.colour || [0.7, 0.7, 1]));
 }
+
+const ratingSlider = document.getElementById("minrating");
+const ratingLabel = document.getElementById("minratinglabel");
+ratingSlider.addEventListener("input", () => {
+  minRating = parseFloat(ratingSlider.value);
+  ratingLabel.textContent = minRating > 0 ? "★ ≥ " + minRating.toFixed(1) : "mọi rating";
+  viewRev++; // Rust polls rulite_stat(7) and rebuilds + morphs on change
+});
 
 try {
   const t0 = performance.now();
@@ -177,6 +199,8 @@ try {
           case 3: return buf.byteLength;
           case 4: return lastBuildMs;
           case 5: return bootMs;
+          case 7: return viewRev;
+          case 8: return minRating;
           default: return 0;
         }
       };

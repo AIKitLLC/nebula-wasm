@@ -314,6 +314,8 @@ mod bridge {
     pub const STAT_BUILD_MS: i32 = 4;
     pub const STAT_BOOT_MS: i32 = 5;
     pub const STAT_WIRE_BYTES: i32 = 6;
+    pub const STAT_VIEW_REV: i32 = 7;
+    pub const STAT_MIN_RATING: i32 = 8;
 
     #[cfg(target_arch = "wasm32")]
     mod imp {
@@ -403,6 +405,14 @@ mod bridge {
                 0 | 1 => *LAST_MS.lock().unwrap(),
                 2 => c.len() as f64,
                 3 => CLIP_BYTES.get().copied().unwrap_or(0.0),
+                // Native screenshot-test hook (never in the wasm build):
+                // NEBULA_TEST_MIN_RATING=<x> pins the rating filter so
+                // the LIVE overlay's "★ ≥ x" suffix can be verified
+                // under Xvfb (points remain the points.bin stand-in).
+                8 => std::env::var("NEBULA_TEST_MIN_RATING")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.0),
                 _ => 0.0,
             }
         }
@@ -1123,6 +1133,7 @@ async fn main() {
     let mut from_points: Vec<GalaxyPoint> = points.clone();
     let mut target_points: Vec<GalaxyPoint> = points;
     let mut cur_genre: i32 = -1;
+    let mut last_rev: i64 = 0;
     let mut morph_t: f32 = 1.0;
     let mut last_query_ms: f64 = bridge::stat(bridge::STAT_BUILD_MS);
     let mut chunks = build_chunks(&display_points);
@@ -1237,11 +1248,18 @@ async fn main() {
         // re-queries the engine (in JS) and morphs the galaxy over ~1.2 s
         if live_movies {
             let g = bridge::genre();
-            if g != cur_genre {
+            // The page bumps a view revision on any view-param change
+            // that is not a genre change (currently the min-rating
+            // slider); rebuild + morph when either changes. Pages that
+            // do not provide stat 7 return 0 forever, so their behaviour
+            // is exactly the old genre-only polling.
+            let rev = bridge::stat(bridge::STAT_VIEW_REV) as i64;
+            if g != cur_genre || rev != last_rev {
                 if let Some(pts) = bridge_build_points(g) {
                     from_points = display_points.clone();
                     target_points = pts;
                     cur_genre = g;
+                    last_rev = rev;
                     morph_t = 0.0;
                     last_query_ms = bridge::stat(bridge::STAT_BUILD_MS);
                 }
@@ -1381,11 +1399,21 @@ async fn main() {
                 Color::new(0.75, 0.8, 1.0, 0.9),
             );
             if live_movies {
+                let min_rating = bridge::stat(bridge::STAT_MIN_RATING);
+                let rating_suffix = if min_rating > 0.0 {
+                    // ASCII only: macroquad's bundled font has no ★/≥
+                    // glyphs (they render as tofu boxes — caught by the
+                    // native Xvfb screenshot of the first version).
+                    format!(" · rating >= {:.1}", min_rating)
+                } else {
+                    String::new()
+                };
                 draw_text(
                     &format!(
-                        "rulite LIVE query · {} · {} phim · group_by+slice {:.2} ms · pick a genre in the page",
+                        "rulite LIVE query · {} · {} phim{} · group_by+slice {:.2} ms · pick a genre in the page",
                         if cur_genre < 0 { "all genres".to_string() } else { genre_name(cur_genre) },
                         target_points.len(),
+                        rating_suffix,
                         last_query_ms
                     ),
                     18.0,
