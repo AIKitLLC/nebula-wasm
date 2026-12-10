@@ -65,10 +65,44 @@ void main() {
 }
 "#;
 
+// Day 2 fake bloom, pass 1: bright-pass — keep only the parts of the
+// scene above the threshold (soft knee), at half resolution.
+const BRIGHT_FRAG: &str = r#"#version 100
+precision mediump float;
+varying lowp vec2 uv;
+uniform sampler2D Texture;
+uniform float u_threshold;
+void main() {
+    vec3 c = texture2D(Texture, uv).rgb;
+    float l = max(c.r, max(c.g, c.b));
+    float w = smoothstep(u_threshold, u_threshold + 0.4, l);
+    gl_FragColor = vec4(c * w, 1.0);
+}
+"#;
+
+// Day 2 fake bloom, pass 2: separable 9-tap gaussian (5 texture samples
+// via linear filtering), ping-ponged horizontally/vertically.
+const BLUR_FRAG: &str = r#"#version 100
+precision mediump float;
+varying lowp vec2 uv;
+uniform sampler2D Texture;
+uniform vec2 u_dir;
+void main() {
+    vec3 col = texture2D(Texture, uv).rgb * 0.2270270270;
+    vec2 o1 = u_dir * 1.3846153846;
+    vec2 o2 = u_dir * 3.2307692308;
+    col += (texture2D(Texture, uv + o1).rgb + texture2D(Texture, uv - o1).rgb) * 0.3162162162;
+    col += (texture2D(Texture, uv + o2).rgb + texture2D(Texture, uv - o2).rgb) * 0.0702702703;
+    gl_FragColor = vec4(col, 1.0);
+}
+"#;
+
 const POST_FRAG: &str = r#"#version 100
 precision mediump float;
 varying lowp vec2 uv;
 uniform sampler2D Texture;
+uniform sampler2D u_bloom;
+uniform float u_bloom_strength;
 uniform float u_time;
 float rnd(vec2 co) { return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
@@ -80,6 +114,8 @@ void main() {
     col.r = texture2D(Texture, uv + off).r;
     col.g = texture2D(Texture, uv).g;
     col.b = texture2D(Texture, uv - off).b;
+    // Day 2: add the blurred bright-pass back (fake bloom)
+    col += texture2D(u_bloom, uv).rgb * u_bloom_strength;
     // vignette
     col *= 1.0 - 0.55 * smoothstep(0.15, 0.85, r2);
     // Reinhard rolloff: additive point overlap saturates the core; this
@@ -99,10 +135,39 @@ fn rand01(state: &mut u64) -> f32 {
     ((*state >> 33) as u32) as f32 / u32::MAX as f32
 }
 
+#[derive(Clone, Copy)]
 struct GalaxyPoint {
     center: Vec3,
     size: f32,
     color: Color,
+}
+
+// Nebula haze for the procedural galaxy (Day 2 polish): ~70 huge, very
+// soft sprites hugging the spiral arms. Same point material — the
+// fragment's radial falloff makes them read as volumetric fog in the
+// galactic plane, and additive blending keeps draw order irrelevant.
+// Procedural mode only; data modes render their real points untouched.
+fn generate_fog() -> Vec<GalaxyPoint> {
+    let mut rng: u64 = 0x1234_5678_9abc_def0;
+    (0..70)
+        .map(|i| {
+            let t = rand01(&mut rng);
+            let r = 9.5 * t.powf(0.65);
+            let a = i as f32 * 2.399_963_1 + r * 0.5 + (rand01(&mut rng) - 0.5) * 0.7;
+            let thick = (rand01(&mut rng) + rand01(&mut rng) - 1.0) * 1.5 * (1.0 - t * 0.6);
+            let center = vec3(r * a.cos(), thick, r * a.sin());
+            let size = 1.6 + 2.8 * rand01(&mut rng);
+            let mut color = if t < 0.5 {
+                let k = t * 2.0;
+                Color::new(0.92 - 0.25 * k, 0.95 - 0.45 * k, 1.0, 0.45)
+            } else {
+                let k = (t - 0.5) * 2.0;
+                Color::new(0.67 + 0.33 * k, 0.50 - 0.28 * k, 1.0 - 0.25 * k, 0.45)
+            };
+            color.a = 0.05;
+            GalaxyPoint { center, size, color }
+        })
+        .collect()
 }
 
 fn generate_points() -> Vec<GalaxyPoint> {
@@ -145,24 +210,22 @@ fn generate_points() -> Vec<GalaxyPoint> {
     pts
 }
 
-// Data mode (NEBULA x Movies): points.bin is a flat buffer of GalaxyPoint
-// records, 8 x f32 little-endian each -- xyz, size, rgba -- produced
-// offline from a real dataset aggregated by the rulite engine
-// (see ../movies/build_movies.mjs). Returns None on any inconsistency so
-// the caller falls back to the procedural galaxy.
-fn parse_points_bin(bytes: &[u8]) -> Option<Vec<GalaxyPoint>> {
-    if bytes.len() < 32 || bytes.len() % 32 != 0 {
+// Shared GalaxyPoint record reader: 8 x f32 per point -- xyz, size,
+// rgba. Used by the points.bin data mode and by the LIVE rulite bridge
+// (points built by live queries in the page's JS). Returns None on any
+// inconsistency so callers fall back safely.
+fn points_from_f32(records: &[f32]) -> Option<Vec<GalaxyPoint>> {
+    if records.is_empty() || records.len() % 8 != 0 {
         return None;
     }
-    let count = bytes.len() / 32;
-    if count == 0 || count > 1_000_000 {
+    let count = records.len() / 8;
+    if count > 1_000_000 {
         return None;
     }
     let mut pts = Vec::with_capacity(count);
-    for rec in bytes.chunks_exact(32) {
-        let f = |i: usize| f32::from_le_bytes(rec[i * 4..i * 4 + 4].try_into().unwrap());
-        let (x, y, z, size) = (f(0), f(1), f(2), f(3));
-        let color = Color::new(f(4), f(5), f(6), f(7));
+    for rec in records.chunks_exact(8) {
+        let (x, y, z, size) = (rec[0], rec[1], rec[2], rec[3]);
+        let color = Color::new(rec[4], rec[5], rec[6], rec[7]);
         // sanity ranges matching what the generator emits; also guards
         // against a web 404 body ever being parsed as points
         if !x.is_finite() || !y.is_finite() || !z.is_finite() {
@@ -179,6 +242,22 @@ fn parse_points_bin(bytes: &[u8]) -> Option<Vec<GalaxyPoint>> {
         pts.push(GalaxyPoint { center: vec3(x, y, z), size, color });
     }
     Some(pts)
+}
+
+// Data mode (NEBULA x Movies): points.bin is a flat buffer of GalaxyPoint
+// records, 8 x f32 little-endian each -- xyz, size, rgba -- produced
+// offline from a real dataset aggregated by the rulite engine
+// (see ../movies/build_movies.mjs). Returns None on any inconsistency so
+// the caller falls back to the procedural galaxy.
+fn parse_points_bin(bytes: &[u8]) -> Option<Vec<GalaxyPoint>> {
+    if bytes.len() < 32 || bytes.len() % 32 != 0 {
+        return None;
+    }
+    let floats: Vec<f32> = bytes
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    points_from_f32(&floats)
 }
 
 fn build_chunks(points: &[GalaxyPoint]) -> Vec<Mesh> {
@@ -209,6 +288,160 @@ fn build_chunks(points: &[GalaxyPoint]) -> Vec<Mesh> {
             Mesh { vertices, indices, texture: None }
         })
         .collect()
+}
+
+// ================= rulite LIVE bridge =================
+// The LIVE pages (live/, live-movies/) host a real rulite WASM Engine in
+// JS and register a miniquad plugin ("rulite_bridge") whose env
+// functions serve the calls below. The app therefore queries the
+// database AT RUNTIME — batch slice for video frames, group_by + column
+// slices for movie points — and no points/segment file is the data path.
+//
+// Safety on legacy pages: the plugin is absent there, and miniquad's JS
+// bundle stubs missing imports (console warning + undefined return,
+// which coerces to 0 for i32), so probing bridge::mode() is harmless
+// and the galaxy/movies/segment pages behave exactly as before.
+//
+// Stat kinds (contract with the pages' JS):
+//   0 last frame fetch ms · 1 median frame fetch ms · 2 table rows
+//   3 dataset bytes (in-memory format) · 4 last points-build query ms
+//   5 page boot ms (engine init + dataset load) · 6 wire bytes fetched
+mod bridge {
+    pub const STAT_LAST_FETCH_MS: i32 = 0;
+    pub const STAT_MEDIAN_FETCH_MS: i32 = 1;
+    pub const STAT_ROWS: i32 = 2;
+    pub const STAT_DATASET_BYTES: i32 = 3;
+    pub const STAT_BUILD_MS: i32 = 4;
+    pub const STAT_BOOT_MS: i32 = 5;
+    pub const STAT_WIRE_BYTES: i32 = 6;
+
+    #[cfg(target_arch = "wasm32")]
+    mod imp {
+        // wasm_import_module is what turns these into env imports the
+        // page's plugin can provide (same mechanism miniquad itself
+        // uses for its sapp_* bindings); without it rust-lld fails
+        // with "undefined symbol" at link time.
+        #[link(wasm_import_module = "env")]
+        extern "C" {
+            fn rulite_mode() -> i32;
+            fn rulite_fetch_frame(frame: i32, dst: *mut u16, len: i32);
+            fn rulite_stat(kind: i32) -> f64;
+            fn rulite_brightness(sec: i32) -> f64;
+            fn rulite_genre() -> i32;
+            fn rulite_build_points(genre: i32, dst: *mut f32, cap: i32) -> i32;
+        }
+        pub fn mode() -> i32 {
+            unsafe { rulite_mode() }
+        }
+        pub fn fetch_frame(frame: i32, dst: &mut [u16]) {
+            unsafe { rulite_fetch_frame(frame, dst.as_mut_ptr(), dst.len() as i32) }
+        }
+        pub fn stat(kind: i32) -> f64 {
+            unsafe { rulite_stat(kind) }
+        }
+        pub fn brightness(sec: i32) -> f64 {
+            unsafe { rulite_brightness(sec) }
+        }
+        pub fn genre() -> i32 {
+            unsafe { rulite_genre() }
+        }
+        pub fn build_points(genre: i32, dst: &mut [f32]) -> i32 {
+            unsafe { rulite_build_points(genre, dst.as_mut_ptr(), dst.len() as i32) }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    mod imp {
+        // Native test path: the same interface served from the dataset
+        // files on disk (NEBULA_LIVE_MODE=1 + clip.u16col in the cwd),
+        // so the live player can be screenshot-verified under Xvfb. The
+        // pixels are identical to the web path; only the transport
+        // differs (file slice instead of a JS-hosted engine). Query
+        // timings published in the docs come from the Node harness
+        // (live/bench_live.mjs), not from here — stat() fetch times
+        // below measure this native copy honestly as what they are.
+        use std::sync::{Mutex, OnceLock};
+        static CLIP: OnceLock<Vec<u16>> = OnceLock::new();
+        static CLIP_BYTES: OnceLock<f64> = OnceLock::new();
+        static LAST_MS: Mutex<f64> = Mutex::new(0.0);
+
+        fn clip() -> &'static Vec<u16> {
+            CLIP.get_or_init(|| {
+                let bytes = std::fs::read("clip.u16col").unwrap_or_default();
+                let mut v = Vec::new();
+                if bytes.len() >= 8 {
+                    let n = u64::from_le_bytes(bytes[0..8].try_into().unwrap()) as usize;
+                    if bytes.len() == 8 + n * 2 {
+                        v = bytes[8..]
+                            .chunks_exact(2)
+                            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                            .collect();
+                        CLIP_BYTES.set(bytes.len() as f64).ok();
+                    }
+                }
+                v
+            })
+        }
+        pub fn mode() -> i32 {
+            std::env::var("NEBULA_LIVE_MODE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0)
+        }
+        pub fn fetch_frame(frame: i32, dst: &mut [u16]) {
+            let t0 = std::time::Instant::now();
+            let c = clip();
+            let start = frame as usize * dst.len();
+            if start + dst.len() <= c.len() {
+                dst.copy_from_slice(&c[start..start + dst.len()]);
+            }
+            *LAST_MS.lock().unwrap() = t0.elapsed().as_secs_f64() * 1000.0;
+        }
+        pub fn stat(kind: i32) -> f64 {
+            let c = clip();
+            match kind {
+                0 | 1 => *LAST_MS.lock().unwrap(),
+                2 => c.len() as f64,
+                3 => CLIP_BYTES.get().copied().unwrap_or(0.0),
+                _ => 0.0,
+            }
+        }
+        pub fn brightness(sec: i32) -> f64 {
+            let c = clip();
+            let px = 256 * 144;
+            let start = sec as usize * 20 * px;
+            if start + 20 * px > c.len() {
+                return 0.0;
+            }
+            let mut sum = 0f64;
+            for &v in &c[start..start + 20 * px] {
+                let (r, g, b) = ((v >> 11) & 31, (v >> 5) & 63, v & 31);
+                sum += 0.299 * (r as f64 * 255.0 / 31.0)
+                    + 0.587 * (g as f64 * 255.0 / 63.0)
+                    + 0.114 * (b as f64 * 255.0 / 31.0);
+            }
+            sum / (20 * px) as f64
+        }
+        pub fn genre() -> i32 {
+            -1
+        }
+        pub fn build_points(_genre: i32, _dst: &mut [f32]) -> i32 {
+            0 // native live-movies is served by the points.bin path instead
+        }
+    }
+    pub use imp::*;
+}
+
+// Build one point set through the bridge (LIVE movies): the page's JS
+// runs the engine queries (group_by + slices), lays the points out and
+// writes GalaxyPoint records into the buffer. None when unavailable.
+fn bridge_build_points(genre: i32) -> Option<Vec<GalaxyPoint>> {
+    let mut buf = vec![0f32; MAX_POINTS * 8];
+    let written = bridge::build_points(genre, &mut buf);
+    if written <= 0 || written as usize > buf.len() {
+        return None;
+    }
+    points_from_f32(&buf[..written as usize])
 }
 
 // ================= NEBULA Player — video stored in rulite =================
@@ -532,6 +765,205 @@ async fn run_player(first: Segment, meta_text: Option<String>) {
     }
 }
 
+// ================= NEBULA Player LIVE — rulite WASM in the page =========
+// Same player, but the frames are NOT read from segment files: every
+// displayed frame is one live batch query (slice_u16) against the
+// rulite engine hosted by the page (see mod bridge). The whole 8 s clip
+// is one packed u16 column — 5,898,240 rows, 11,796,488 B in memory
+// (the f64 form of the same column is 47,185,928 B; the full 5-column
+// f64 database is 235,929,640 B). Seek = a new query; nothing is
+// prefetched or exported.
+async fn run_live_player() {
+    const VW: u32 = 256;
+    const VH: u32 = 144;
+    const FPS: f64 = 20.0;
+    let px = (VW * VH) as usize;
+    let rows = bridge::stat(bridge::STAT_ROWS) as usize;
+    let total_frames = (rows / px.max(1)).max(1) as u32;
+    let duration = total_frames as f64 / FPS;
+    let dataset_bytes = bridge::stat(bridge::STAT_DATASET_BYTES);
+    let boot_ms = bridge::stat(bridge::STAT_BOOT_MS);
+
+    let secs = (total_frames as f64 / FPS).ceil() as i32;
+    let brightness: Vec<f32> = (0..secs).map(|s| bridge::brightness(s) as f32).collect();
+    let bright_max = brightness.iter().cloned().fold(1.0_f32, f32::max);
+
+    let mut image = Image::gen_image_color(VW as u16, VH as u16, BLACK);
+    let texture = Texture2D::from_image(&image);
+    texture.set_filter(FilterMode::Nearest);
+    let mut frame_buf: Vec<u16> = vec![0; px];
+
+    let mut playing = true;
+    let mut time_pos: f64 = 0.0;
+    let mut displayed: i64 = -1;
+    let mut last_fetch_ms = 0.0_f64;
+    let mut median_fetch_ms = 0.0_f64;
+    // Headless-verification hook, same as the segment player.
+    let test_seek: Option<f64> = std::env::var("NEBULA_PLAYER_TEST_SEEK")
+        .ok()
+        .and_then(|v| v.parse().ok());
+    let mut test_seek_done = false;
+
+    loop {
+        let dt = get_frame_time().min(0.05) as f64;
+        let (sw, sh) = (screen_width(), screen_height());
+
+        if playing {
+            time_pos += dt;
+            if time_pos >= duration {
+                time_pos -= duration;
+            }
+        }
+        if let Some(target) = test_seek {
+            if !test_seek_done && time_pos >= 1.0 {
+                time_pos = target.clamp(0.0, duration - 0.01);
+                test_seek_done = true;
+            }
+        }
+        let frame_idx = ((time_pos * FPS) as u32).min(total_frames - 1);
+
+        // ---- THE live query: one batch slice per displayed frame ----
+        if frame_idx as i64 != displayed {
+            bridge::fetch_frame(frame_idx as i32, &mut frame_buf);
+            last_fetch_ms = bridge::stat(bridge::STAT_LAST_FETCH_MS);
+            median_fetch_ms = bridge::stat(bridge::STAT_MEDIAN_FETCH_MS);
+            for (i, &v) in frame_buf.iter().enumerate() {
+                let v = v as u32;
+                let (r5, g6, b5) = ((v >> 11) & 31, (v >> 5) & 63, v & 31);
+                let o = i * 4;
+                image.bytes[o] = ((r5 << 3) | (r5 >> 2)) as u8;
+                image.bytes[o + 1] = ((g6 << 2) | (g6 >> 4)) as u8;
+                image.bytes[o + 2] = ((b5 << 3) | (b5 >> 2)) as u8;
+                image.bytes[o + 3] = 255;
+            }
+            texture.update(&image);
+            displayed = frame_idx as i64;
+        }
+
+        // ---- layout (same geometry as the segment player) ----
+        let ui_h = 118.0_f32;
+        let area_h = (sh - ui_h).max(50.0);
+        let scale = (sw / VW as f32).min(area_h / VH as f32);
+        let (dw, dh) = (VW as f32 * scale, VH as f32 * scale);
+        let (dx, dy) = ((sw - dw) / 2.0, (area_h - dh) / 2.0);
+        let bar_x = 18.0_f32;
+        let bar_w = sw - 36.0;
+        let bar_y = sh - 30.0;
+        let bar_h = 10.0_f32;
+
+        // ---- input (same controls as the segment player) ----
+        if is_key_pressed(KeyCode::Space) {
+            playing = !playing;
+        }
+        if is_key_pressed(KeyCode::Right) {
+            time_pos = (time_pos + 1.0).min(duration - 0.01);
+        }
+        if is_key_pressed(KeyCode::Left) {
+            time_pos = (time_pos - 1.0).max(0.0);
+        }
+        if is_mouse_button_pressed(MouseButton::Left) {
+            let (mx, my) = mouse_position();
+            if my >= bar_y - 6.0 && my <= bar_y + bar_h + 6.0 && mx >= bar_x && mx <= bar_x + bar_w {
+                let frac = ((mx - bar_x) / bar_w).clamp(0.0, 1.0) as f64;
+                time_pos = frac * (duration - 0.01);
+                displayed = -1;
+            } else if mx >= dx && mx <= dx + dw && my >= dy && my <= dy + dh {
+                playing = !playing;
+            }
+        }
+
+        // ---- draw ----
+        clear_background(BLACK);
+        draw_texture_ex(
+            &texture,
+            dx,
+            dy,
+            WHITE,
+            DrawTextureParams { dest_size: Some(vec2(dw, dh)), ..Default::default() },
+        );
+        if !playing {
+            draw_text("|| PAUSED", sw / 2.0 - 52.0, dy + 34.0, 26.0, WHITE);
+        }
+        let dim = Color::new(0.75, 0.8, 1.0, 0.9);
+        draw_text("NEBULA Player LIVE - rulite WASM in-page, frames by live query", 18.0, sh - 92.0, 22.0, WHITE);
+        draw_text(
+            &format!(
+                "frame {}/{} · t={:.2}s / {:.0}s · {} · FPS {} · slice_u16 last {:.3} ms · median {:.3} ms",
+                frame_idx + 1,
+                total_frames,
+                time_pos,
+                duration,
+                if playing { "playing" } else { "paused" },
+                get_fps(),
+                last_fetch_ms,
+                median_fetch_ms
+            ),
+            18.0,
+            sh - 70.0,
+            18.0,
+            dim,
+        );
+        draw_text(
+            &format!(
+                "rulite DB: {} rows · 1 packed u16 column {:.1} MB (f64 form 47.2 MB) · engine boot {:.0} ms · no segment files",
+                rows,
+                dataset_bytes / 1_000_000.0,
+                boot_ms
+            ),
+            18.0,
+            sh - 50.0,
+            16.0,
+            Color::new(0.55, 0.62, 0.9, 0.9),
+        );
+
+        if !brightness.is_empty() {
+            let chart_x = sw - 18.0 - brightness.len() as f32 * 30.0;
+            let base = sh - 44.0;
+            draw_text("avg brightness/s", chart_x, sh - 92.0, 14.0, dim);
+            for (i, b) in brightness.iter().enumerate() {
+                let bh = (b / bright_max) * 30.0;
+                let bx = chart_x + i as f32 * 30.0;
+                let col = if i == (frame_idx as usize / FPS as usize) {
+                    Color::new(1.0, 0.75, 0.3, 1.0)
+                } else {
+                    Color::new(0.4, 0.5, 0.95, 0.85)
+                };
+                draw_rectangle(bx, base - bh, 22.0, bh, col);
+            }
+        }
+
+        draw_rectangle(bar_x, bar_y, bar_w, bar_h, Color::new(0.16, 0.18, 0.3, 1.0));
+        let frac = (frame_idx as f32 + 1.0) / total_frames as f32;
+        draw_rectangle(bar_x, bar_y, bar_w * frac, bar_h, Color::new(0.45, 0.6, 1.0, 1.0));
+        for s in 1..secs {
+            let tx = bar_x + bar_w * (s as f32 / secs as f32);
+            draw_rectangle(tx, bar_y - 3.0, 1.5, bar_h + 6.0, Color::new(0.6, 0.65, 0.9, 0.8));
+        }
+
+        next_frame().await;
+    }
+}
+
+// Fullscreen texture -> render-target pass used by the Day 2 bloom
+// chain. Every pass draws with flip_y (the same convention as the
+// existing scene->screen post pass), so orientation is preserved pass
+// to pass — verified natively against the asymmetric Movies clusters,
+// whose halos must sit on the clusters, not mirrored.
+fn rt_pass(rt: &RenderTarget, src: &Texture2D, w: f32, h: f32) {
+    let mut cam = Camera2D::from_display_rect(Rect::new(0.0, 0.0, w, h));
+    cam.render_target = Some(rt.clone());
+    set_camera(&cam);
+    clear_background(BLACK);
+    draw_texture_ex(
+        src,
+        0.0,
+        0.0,
+        WHITE,
+        DrawTextureParams { flip_y: true, dest_size: Some(vec2(w, h)), ..Default::default() },
+    );
+    set_default_camera();
+}
+
 fn window_conf() -> macroquad::conf::Conf {
     macroquad::conf::Conf {
         miniquad_conf: macroquad::miniquad::conf::Conf {
@@ -552,6 +984,14 @@ fn window_conf() -> macroquad::conf::Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
+    // LIVE player mode: the hosting page registered the rulite bridge
+    // (a real rulite WASM engine lives in the page) — frames come from
+    // live queries, not files. Probed first; absent bridge -> 0.
+    if bridge::mode() == 1 {
+        run_live_player().await;
+        return;
+    }
+
     // Player mode (NEBULA Player): if seg_00.bin sits next to the page, the
     // video player owns the app; galaxy modes below never see segments.
     if let Ok(bytes) = macroquad::file::load_file("seg_00.bin").await {
@@ -586,23 +1026,69 @@ async fn main() {
     let post_material = load_material(
         ShaderSource::Glsl { vertex: POST_VERT, fragment: POST_FRAG },
         MaterialParams {
-            uniforms: vec![UniformDesc::new("u_time", UniformType::Float1)],
+            uniforms: vec![
+                UniformDesc::new("u_time", UniformType::Float1),
+                UniformDesc::new("u_bloom_strength", UniformType::Float1),
+            ],
+            textures: vec!["u_bloom".to_string()],
             ..Default::default()
         },
     )
     .expect("post material");
 
-    // Data mode: if a points.bin sits next to the page/binary, render the
-    // dataset it encodes (NEBULA x Movies); otherwise the procedural galaxy.
-    let (points, data_mode) = match macroquad::file::load_file("points.bin").await {
-        Ok(bytes) => match parse_points_bin(&bytes) {
-            Some(pts) => (pts, true),
-            None => (generate_points(), false),
+    // Day 2 fake bloom materials: bright-pass + separable blur.
+    let bright_material = load_material(
+        ShaderSource::Glsl { vertex: POST_VERT, fragment: BRIGHT_FRAG },
+        MaterialParams {
+            uniforms: vec![UniformDesc::new("u_threshold", UniformType::Float1)],
+            ..Default::default()
         },
-        Err(_) => (generate_points(), false),
+    )
+    .expect("bright material");
+    let blur_material = load_material(
+        ShaderSource::Glsl { vertex: POST_VERT, fragment: BLUR_FRAG },
+        MaterialParams {
+            uniforms: vec![UniformDesc::new("u_dir", UniformType::Float2)],
+            ..Default::default()
+        },
+    )
+    .expect("blur material");
+
+    // LIVE movies mode: the page hosts the rulite engine; the initial
+    // point set is built by live queries (group_by + slices) in JS and
+    // pushed through the bridge. Falls through to the file modes when
+    // the bridge is absent or returns nothing.
+    let mut live_movies = bridge::mode() == 2;
+    let (points, data_mode) = if live_movies {
+        match bridge_build_points(-1) {
+            Some(pts) => (pts, true),
+            None => {
+                live_movies = false;
+                (generate_points(), false)
+            }
+        }
+    } else {
+        // Data mode: if a points.bin sits next to the page/binary, render
+        // the dataset it encodes (NEBULA x Movies); else procedural.
+        match macroquad::file::load_file("points.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => (pts, true),
+                None => (generate_points(), false),
+            },
+            Err(_) => (generate_points(), false),
+        }
     };
-    let total_points = points.len();
-    let chunks = build_chunks(&points);
+    let mut total_points = points.len();
+    // LIVE movies morph state: display lerps toward target on genre change
+    let mut display_points: Vec<GalaxyPoint> = points.clone();
+    let mut from_points: Vec<GalaxyPoint> = points.clone();
+    let mut target_points: Vec<GalaxyPoint> = points;
+    let mut cur_genre: i32 = -1;
+    let mut morph_t: f32 = 1.0;
+    let mut last_query_ms: f64 = bridge::stat(bridge::STAT_BUILD_MS);
+    let mut chunks = build_chunks(&display_points);
+    // nebula haze (procedural galaxy only)
+    let fog_chunks = if !data_mode { build_chunks(&generate_fog()) } else { Vec::new() };
 
     // camera orbit state (damped)
     let (mut yaw, mut pitch, mut dist) = (0.6_f32, 0.45_f32, 17.0_f32);
@@ -620,6 +1106,8 @@ async fn main() {
     let mut high_fps_time = 0.0_f32;
 
     let mut scene_target: Option<RenderTarget> = None;
+    // Day 2 bloom targets at half resolution: bright, blur A, blur B
+    let mut bloom_targets: Option<(RenderTarget, RenderTarget, RenderTarget)> = None;
 
     loop {
         let dt = get_frame_time().min(0.05);
@@ -706,6 +1194,57 @@ async fn main() {
         let active_points = QUALITY_LEVELS[quality].min(total_points);
         let active_chunks = active_points.div_ceil(CHUNK_POINTS);
 
+        // ---- LIVE movies: poll the page's genre selection; a change
+        // re-queries the engine (in JS) and morphs the galaxy over ~1.2 s
+        if live_movies {
+            let g = bridge::genre();
+            if g != cur_genre {
+                if let Some(pts) = bridge_build_points(g) {
+                    from_points = display_points.clone();
+                    target_points = pts;
+                    cur_genre = g;
+                    morph_t = 0.0;
+                    last_query_ms = bridge::stat(bridge::STAT_BUILD_MS);
+                }
+            }
+            if morph_t < 1.0 {
+                morph_t = (morph_t + dt / 1.2).min(1.0);
+                let t = morph_t * morph_t * (3.0 - 2.0 * morph_t);
+                let fl = from_points.len().max(1);
+                let tl = target_points.len().max(1);
+                let n = fl.max(tl);
+                display_points.clear();
+                for i in 0..n {
+                    let a = from_points[i % fl];
+                    let b = target_points[i % tl];
+                    let mut p = GalaxyPoint {
+                        center: a.center.lerp(b.center, t),
+                        size: a.size + (b.size - a.size) * t,
+                        color: Color::new(
+                            a.color.r + (b.color.r - a.color.r) * t,
+                            a.color.g + (b.color.g - a.color.g) * t,
+                            a.color.b + (b.color.b - a.color.b) * t,
+                            a.color.a + (b.color.a - a.color.a) * t,
+                        ),
+                    };
+                    if i >= tl {
+                        p.size *= 1.0 - t; // leaving points shrink out
+                    }
+                    if i >= fl {
+                        p.size *= t; // entering points grow in
+                    }
+                    display_points.push(p);
+                }
+                total_points = display_points.len();
+                chunks = build_chunks(&display_points);
+                if morph_t >= 1.0 {
+                    display_points = target_points.clone();
+                    total_points = display_points.len();
+                    chunks = build_chunks(&display_points);
+                }
+            }
+        }
+
         // ---- render scene to target, then post pass to screen ----
         let (w, h) = (screen_width(), screen_height());
         let need_new = match &scene_target {
@@ -714,8 +1253,11 @@ async fn main() {
         };
         if need_new {
             scene_target = Some(render_target(w as u32, h as u32));
+            let (bw, bh) = ((w / 2.0).max(1.0) as u32, (h / 2.0).max(1.0) as u32);
+            bloom_targets = Some((render_target(bw, bh), render_target(bw, bh), render_target(bw, bh)));
         }
         let rt = scene_target.as_ref().unwrap();
+        let (bright_rt, blur_a, blur_b) = bloom_targets.as_ref().unwrap();
 
         let cam_pos = vec3(
             dist * pitch.cos() * yaw.sin(),
@@ -738,11 +1280,35 @@ async fn main() {
             for chunk in chunks.iter().take(active_chunks) {
                 draw_mesh(chunk);
             }
+            for chunk in fog_chunks.iter() {
+                draw_mesh(chunk);
+            }
             gl_use_default_material();
         }
+
+        // ---- Day 2 fake bloom: bright-pass, blur ping-pong, composite ----
+        let (bw, bh) = (w / 2.0, h / 2.0);
+        bright_material.set_uniform("u_threshold", 0.72_f32);
+        gl_use_material(&bright_material);
+        rt_pass(bright_rt, &rt.texture, bw, bh);
+        gl_use_default_material();
+        // two H/V rounds at half res: A holds the result last, B final
+        blur_material.set_uniform("u_dir", vec2(1.0 / bw, 0.0));
+        gl_use_material(&blur_material);
+        rt_pass(blur_a, &bright_rt.texture, bw, bh);
+        blur_material.set_uniform("u_dir", vec2(0.0, 1.0 / bh));
+        rt_pass(blur_b, &blur_a.texture, bw, bh);
+        blur_material.set_uniform("u_dir", vec2(1.0 / bw, 0.0));
+        rt_pass(blur_a, &blur_b.texture, bw, bh);
+        blur_material.set_uniform("u_dir", vec2(0.0, 1.0 / bh));
+        rt_pass(blur_b, &blur_a.texture, bw, bh);
+        gl_use_default_material();
+
         set_default_camera();
         clear_background(BLACK);
         post_material.set_uniform("u_time", now as f32);
+        post_material.set_uniform("u_bloom_strength", 0.55_f32);
+        post_material.set_texture("u_bloom", blur_b.texture.clone());
         gl_use_material(&post_material);
         // render-target texture is flipped on Y
         draw_texture_ex(
@@ -755,7 +1321,19 @@ async fn main() {
         gl_use_default_material();
 
         if show_debug {
-            draw_text(if data_mode { "NEBULA x Movies" } else { "NEBULA v0" }, 18.0, 30.0, 26.0, WHITE);
+            draw_text(
+                if live_movies {
+                    "NEBULA x Movies LIVE"
+                } else if data_mode {
+                    "NEBULA x Movies"
+                } else {
+                    "NEBULA v0"
+                },
+                18.0,
+                30.0,
+                26.0,
+                WHITE,
+            );
             draw_text(
                 &format!("FPS {} · {} points · drag orbit · wheel zoom · dbl-click reset · Space pause", fps as i32, active_points),
                 18.0,
@@ -763,6 +1341,20 @@ async fn main() {
                 18.0,
                 Color::new(0.75, 0.8, 1.0, 0.9),
             );
+            if live_movies {
+                draw_text(
+                    &format!(
+                        "rulite LIVE query · {} · {} phim · group_by+slice {:.2} ms · pick a genre in the page",
+                        if cur_genre < 0 { "all genres".to_string() } else { format!("genre #{}", cur_genre) },
+                        target_points.len(),
+                        last_query_ms
+                    ),
+                    18.0,
+                    76.0,
+                    16.0,
+                    Color::new(0.55, 0.62, 0.9, 0.9),
+                );
+            }
         }
         next_frame().await;
     }

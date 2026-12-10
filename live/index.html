@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA Player LIVE — video query từ rulite WASM trong trang</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #boot {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 92vw;
+    color: #aebfff; font: 13px/1.5 system-ui, sans-serif;
+    background: rgba(5,6,15,.82); border: 1px solid #26305e; border-radius: 8px; padding: 8px 12px;
+  }
+  #boot.err { color: #ff9a9a; border-color: #5e2630; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the player cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div id="boot">Đang tải rulite WASM + database…</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const PX = 256 * 144, FPS = 20, FRAMES = 160;
+const bootEl = document.getElementById("boot");
+let engine = null, totalRows = 0, datasetBytes = 0, wireBytes = 0, bootMs = 0;
+let fetchTimes = [];
+const brightness = new Float64Array(FRAMES / FPS);
+
+const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
+
+async function fetchDataset() {
+  // Wire copy is gzip (1.33 MB); the in-memory database column is the
+  // packed u16 form (11.80 MB). Fall back to the plain file when the
+  // browser lacks DecompressionStream or the .gz is missing.
+  try {
+    if ("DecompressionStream" in window) {
+      const blob = await (await fetch("clip.u16col.gz")).blob();
+      wireBytes = blob.size;
+      return await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+    }
+    throw new Error("no DecompressionStream");
+  } catch (e) {
+    const buf = await (await fetch("clip.u16col")).arrayBuffer();
+    wireBytes = buf.byteLength;
+    return buf;
+  }
+}
+
+try {
+  const t0 = performance.now();
+  await init();
+  const buf = await fetchDataset();
+  const n = Number(new DataView(buf).getBigUint64(0, true));
+  const u16 = new Uint16Array(buf, 8, n);
+  totalRows = n;
+  datasetBytes = buf.byteLength;
+  engine = new Engine();
+  engine.create_table("clip");
+  engine.add_column_u16("clip", u16);
+  if (engine.row_count("clip") !== FRAMES * PX) throw new Error("row count mismatch");
+  // per-second mean brightness for the player's chart: one pass over
+  // the column the engine now owns (the page kept the same typed array)
+  const per = FPS * PX;
+  for (let s = 0; s < FRAMES / FPS; s++) {
+    let sum = 0;
+    const base = s * per;
+    for (let i = 0; i < per; i++) {
+      const v = u16[base + i];
+      sum += 0.299 * ((v >> 11) & 31) * 255 / 31 + 0.587 * ((v >> 5) & 63) * 255 / 63 + 0.114 * (v & 31) * 255 / 31;
+    }
+    brightness[s] = sum / per;
+  }
+  bootMs = performance.now() - t0;
+
+  // The bridge: a miniquad plugin whose env functions serve the Rust
+  // app's rulite_* imports. Registered BEFORE load() so the imports
+  // resolve to this real engine instead of the bundle's stubs.
+  miniquad_add_plugin({
+    name: "rulite_bridge",
+    version: 1,
+    register_plugin: (importObject) => {
+      importObject.env.rulite_mode = () => 1;
+      importObject.env.rulite_fetch_frame = (frame, dstPtr, len) => {
+        const a = performance.now();
+        const vals = engine.slice_u16("clip", frame * PX, PX, 0);
+        new Uint16Array(wasm_memory.buffer, dstPtr, len).set(vals);
+        fetchTimes.push(performance.now() - a);
+        if (fetchTimes.length > 60) fetchTimes.shift();
+      };
+      importObject.env.rulite_stat = (kind) => {
+        switch (kind) {
+          case 0: return fetchTimes.length ? fetchTimes[fetchTimes.length - 1] : 0;
+          case 1: return fetchTimes.length ? median(fetchTimes) : 0;
+          case 2: return totalRows;
+          case 3: return datasetBytes;
+          case 5: return bootMs;
+          case 6: return wireBytes;
+          default: return 0;
+        }
+      };
+      importObject.env.rulite_brightness = (sec) => brightness[sec] || 0;
+      importObject.env.rulite_genre = () => -1;
+      importObject.env.rulite_build_points = () => 0;
+    },
+    on_init: () => {},
+  });
+
+  bootEl.textContent = "rulite LIVE sẵn sàng: " + totalRows.toLocaleString("en-US") +
+    " rows · DB " + (datasetBytes / 1e6).toFixed(1) + " MB (tải " + (wireBytes / 1e6).toFixed(2) +
+    " MB gz) · boot " + bootMs.toFixed(0) + " ms — mỗi frame là 1 query slice_u16 lúc chạy.";
+  if (!window.__nebulaNoWebGL) load("nebula.wasm");
+} catch (err) {
+  bootEl.className = "err";
+  bootEl.textContent = "Không khởi động được LIVE player: " + err.message;
+  console.error(err);
+}
+</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← Trang chính</a>
+<a href="../compare.html" style="position:fixed;right:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">So sánh stack &amp; quyết định kỹ thuật ↗</a>
+</body>
+</html>

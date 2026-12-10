@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Movies LIVE — query rulite trực tiếp, chọn thể loại là morph</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  .gbtn {
+    display: flex; align-items: center; gap: 7px; width: 100%; margin: 2px 0;
+    background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px;
+    color: #dfe6ff; font: 13px system-ui, sans-serif; cursor: pointer; text-align: left;
+  }
+  .gbtn:hover { background: rgba(70, 90, 180, .25); }
+  .gbtn.active { border-color: #4a63c8; background: rgba(70, 90, 180, .35); }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the galaxy cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+
+<div id="legend" style="position:fixed;top:12px;right:12px;z-index:10;max-width:308px;
+  background:rgba(5,6,15,.82);border:1px solid #26305e;border-radius:10px;padding:12px 14px;
+  color:#dfe6ff;font:13px/1.5 system-ui,sans-serif;max-height:86vh;overflow:auto">
+  <div style="font-size:15px;font-weight:600;margin-bottom:2px">NEBULA × Movies <span style="color:#57d977">LIVE</span></div>
+  <div style="color:#8b96c9">20.000 bộ phim IMDb nằm trong <b>rulite WASM ngay trong trang này</b>.
+  Bấm một thể loại: trang <b>query lại engine tại chỗ</b> (group_by + slice) và galaxy morph sang
+  cụm đó — không có file điểm nào được tải sẵn.</div>
+  <div id="querystat" style="margin-top:6px;color:#aebfff">Đang tải engine…</div>
+  <div id="genres" style="margin-top:8px"></div>
+  <div style="margin-top:8px;color:#aebfff;font-weight:600">Top 10 theo số votes</div>
+  <div id="top10"></div>
+  <div style="margin-top:10px;color:#8b96c9;font-size:12px">
+  Kích thước điểm = votes (thang log) · Màu = rating: trắng-xanh = cao → tím → magenta = thấp.<br>
+  Dữ liệu: IMDb Non-Commercial Datasets (title.basics + title.ratings), dùng phi thương mại;
+  IMDb là nhãn hiệu của IMDb.com, Inc.</div>
+</div>
+
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+import { buildLayout, buildPoints } from "./layout.mjs";
+
+const statEl = document.getElementById("querystat");
+let engine = null, totalRows = 0, bootMs = 0, lastBuildMs = 0;
+let genreCol = null, votesCol = null, ratingCol = null, ranked = null, genreNames = [];
+let colourById = null; // genre id -> legend dot colour (from meta.json)
+let selectedGenre = -1;
+
+function refreshAggregates() {
+  const aggR = engine.group_by("movies", 0, 2);
+  const aggV = engine.group_by("movies", 0, 1);
+  const rows = [];
+  for (let i = 0; i < aggR.keys.length; i++) {
+    const id = aggR.keys[i];
+    rows.push({
+      id, name: genreNames[id], count: aggR.counts[i],
+      meanRating: aggR.sums[i] / aggR.counts[i], sumVotes: aggV.sums[i],
+    });
+  }
+  return rows;
+}
+
+function buildFor(genre, dstPtr, capFloats) {
+  const a = performance.now();
+  // A selection change is a fresh round of LIVE queries: aggregates for
+  // the layout, a filter aggregate for the stats line, then the column
+  // slices the layout builder consumes.
+  const rows = refreshAggregates();
+  ranked = buildLayout(rows, totalRows);
+  if (colourById) for (const g of ranked) g.colour = colourById.get(g.id);
+  genreCol = engine.slice_values("movies", 0, totalRows, 0);
+  votesCol = engine.slice_values("movies", 0, totalRows, 1);
+  ratingCol = engine.slice_values("movies", 0, totalRows, 2);
+  const pts = buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter: genre });
+  lastBuildMs = performance.now() - a;
+  const view = new Float32Array(wasm_memory.buffer, dstPtr, capFloats);
+  view.set(pts.subarray(0, Math.min(pts.length, capFloats)));
+  // stats line
+  if (genre < 0) {
+    statEl.textContent = "Tất cả thể loại · " + totalRows.toLocaleString("en-US") +
+      " phim · query " + lastBuildMs.toFixed(2) + " ms";
+  } else {
+    const fc = engine.filter_count_sum("movies", 0, "eq", genre, 1);
+    const g = rows.find((r) => r.id === genre);
+    statEl.textContent = genreNames[genre] + " · " + fc[0].toLocaleString("en-US") + " phim · " +
+      Math.round(fc[1]).toLocaleString("en-US") + " votes · ★ " + (g ? g.meanRating.toFixed(2) : "?") +
+      " · query " + lastBuildMs.toFixed(2) + " ms";
+  }
+  return pts.length;
+}
+
+function renderGenreButtons() {
+  const rgb = (c) => "rgb(" + c.map((v) => Math.round(v * 255)).join(",") + ")";
+  const box = document.getElementById("genres");
+  const mk = (id, label, count, colour) => {
+    const b = document.createElement("button");
+    b.className = "gbtn" + (selectedGenre === id ? " active" : "");
+    b.innerHTML = '<span style="width:11px;height:11px;border-radius:50%;flex:none;background:' +
+      (colour ? rgb(colour) : "#8b96c9") + '"></span><span style="flex:1">' + label + '</span>' +
+      '<span style="color:#8b96c9">' + count.toLocaleString("en-US") + ' phim</span>';
+    b.onclick = () => { selectedGenre = id; renderGenreButtons(); };
+    return b;
+  };
+  box.innerHTML = "";
+  box.appendChild(mk(-1, "Tất cả thể loại", totalRows, null));
+  for (const g of ranked) box.appendChild(mk(g.id, g.name, g.count, g.colour || [0.7, 0.7, 1]));
+}
+
+try {
+  const t0 = performance.now();
+  await init();
+  const buf = await (await fetch("movies_rows.bin")).arrayBuffer();
+  totalRows = Number(new DataView(buf).getBigUint64(0, true));
+  const genreU16 = new Uint16Array(buf, 8, totalRows);
+  const votes = new Float64Array(buf, 8 + totalRows * 2, totalRows);
+  const rating = new Float64Array(buf, 8 + totalRows * 2 + totalRows * 8, totalRows);
+  genreNames = (await (await fetch("genres.json")).json()).map((g) => g.name);
+  engine = new Engine();
+  engine.create_table("movies");
+  engine.add_column("movies", Float64Array.from(genreU16));
+  engine.add_column("movies", votes);
+  engine.add_column("movies", rating);
+  if (engine.row_count("movies") !== totalRows) throw new Error("row count mismatch");
+  ranked = buildLayout(refreshAggregates(), totalRows);
+  // genre colours for the legend dots: mean-rating colour per genre,
+  // same ramp endpoints as the point colours (from meta.json of the
+  // shipped movies page, which used the identical aggregates)
+  try {
+    const meta = await (await fetch("../movies/meta.json")).json();
+    const byName = new Map(meta.genres.map((g) => [g.name, g.colour]));
+    colourById = new Map(ranked.map((g) => [g.id, byName.get(g.name)]));
+    for (const g of ranked) g.colour = byName.get(g.name);
+    document.getElementById("top10").innerHTML = meta.top10.map((t, i) =>
+      "<div>" + (i + 1) + ". " + t.title + " (" + t.year + ") — ★ " + t.rating.toFixed(1) +
+      " · " + t.votes.toLocaleString("en-US") + " votes</div>").join("");
+  } catch (e) { /* legend extras are optional */ }
+  bootMs = performance.now() - t0;
+  statEl.textContent = "Engine sẵn sàng: " + totalRows.toLocaleString("en-US") +
+    " rows · boot " + bootMs.toFixed(0) + " ms — chọn thể loại để query live.";
+  renderGenreButtons();
+
+  miniquad_add_plugin({
+    name: "rulite_bridge",
+    version: 1,
+    register_plugin: (importObject) => {
+      importObject.env.rulite_mode = () => 2;
+      importObject.env.rulite_fetch_frame = () => {};
+      importObject.env.rulite_stat = (kind) => {
+        switch (kind) {
+          case 2: return totalRows;
+          case 3: return buf.byteLength;
+          case 4: return lastBuildMs;
+          case 5: return bootMs;
+          default: return 0;
+        }
+      };
+      importObject.env.rulite_brightness = () => 0;
+      importObject.env.rulite_genre = () => selectedGenre;
+      importObject.env.rulite_build_points = (genre, dstPtr, capFloats) => buildFor(genre, dstPtr, capFloats);
+    },
+    on_init: () => {},
+  });
+
+  if (!window.__nebulaNoWebGL) load("nebula.wasm");
+} catch (err) {
+  statEl.textContent = "Không khởi động được LIVE movies: " + err.message;
+  console.error(err);
+}
+</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← Trang chính</a>
+<a href="../compare.html" style="position:fixed;right:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">So sánh stack &amp; quyết định kỹ thuật ↗</a>
+</body>
+</html>

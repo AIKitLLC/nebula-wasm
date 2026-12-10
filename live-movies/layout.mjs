@@ -1,0 +1,93 @@
+// layout.mjs — deterministic galaxy layout for NEBULA x Movies LIVE.
+//
+// The page queries the rulite engine (group_by aggregates + column
+// slices) and hands the results here; this module only does geometry.
+// It mirrors ../movies/build_movies.mjs exactly — same seeded RNG, same
+// stream order (4 draws per movie, in row order), same cluster packing,
+// same size/colour formulas — so the "all genres" view reproduces the
+// shipped points.bin positions (pre-shuffle) bit-for-bit, and a genre
+// view is the SAME points re-centred and zoomed: the morph between
+// views is then a pure geometric flight, not a re-roll.
+
+export function makeRng(seed) {
+  let s = BigInt(seed);
+  return () => {
+    s = (s * 6364136223846793005n + 1442695040888963407n) & 0xffffffffffffffffn;
+    return Number((s >> 33n) & 0xffffffffn) / 4294967295;
+  };
+}
+
+// NEBULA colour ramp: t=0 white-blue -> t=0.5 violet -> t=1 magenta.
+export function ramp(t) {
+  if (t < 0.5) { const k = t * 2; return [0.92 - 0.25 * k, 0.95 - 0.45 * k, 1.0]; }
+  const k = (t - 0.5) * 2; return [0.67 + 0.33 * k, 0.50 - 0.28 * k, 1.0 - 0.25 * k];
+}
+
+// aggRows: [{id, name, count, meanRating, sumVotes}] from engine group_by.
+// Returns genres ranked by count desc with cluster centre/radius/colour.
+export function buildLayout(aggRows, totalRows) {
+  const ranked = [...aggRows].sort((a, b) => b.count - a.count);
+  const G = ranked.length, golden = 2.3999631;
+  const rMin = Math.min(...aggRows.map((g) => g.meanRating));
+  const rMax = Math.max(...aggRows.map((g) => g.meanRating));
+  // colour per genre uses the MOVIE-level rating range in build_movies
+  // (colourOf over individual ratings); the layout only needs each
+  // genre's own colour for the legend — computed by the caller.
+  ranked.forEach((g, rank) => {
+    const cr = 8.8 * Math.sqrt((rank + 0.5) / G);
+    const a = rank * golden;
+    g.center = [cr * Math.cos(a), cr * Math.sin(a)];
+    g.radius = 0.55 + 2.3 * Math.sqrt(g.count / totalRows);
+    g.rank = rank;
+  });
+  return ranked;
+}
+
+// Build the GalaxyPoint buffer (8 x f32: xyz, size, rgba) for one view.
+//   genreCol/votesCol/ratingCol: full column slices from the engine.
+//   ranked: buildLayout output. genreFilter: -1 = all genres (global
+//   layout); otherwise only that genre's movies, re-centred to the
+//   origin and scaled so the cluster fills the view.
+// The RNG stream always runs over ALL movies in row order, so a movie
+// keeps the same in-cluster position in both views.
+export function buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter }) {
+  const n = genreCol.length;
+  let lvMin = Infinity, lvMax = -Infinity, rMin = Infinity, rMax = -Infinity;
+  const lv = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    lv[i] = Math.log10(votesCol[i]);
+    if (lv[i] < lvMin) lvMin = lv[i];
+    if (lv[i] > lvMax) lvMax = lv[i];
+    if (ratingCol[i] < rMin) rMin = ratingCol[i];
+    if (ratingCol[i] > rMax) rMax = ratingCol[i];
+  }
+  const colourOf = (rating) => ramp(1 - (rating - rMin) / (rMax - rMin || 1));
+  const byId = new Map(ranked.map((g) => [g.id, g]));
+  const focus = genreFilter >= 0 ? byId.get(genreFilter) : null;
+  const zoom = focus ? 6.2 / focus.radius : 1;
+
+  const cap = focus ? focus.count : n;
+  const buf = new Float32Array(cap * 8);
+  const rnd = makeRng(0x5eedn);
+  let w = 0;
+  for (let i = 0; i < n; i++) {
+    const g = byId.get(genreCol[i]);
+    const th = rnd() * Math.PI * 2, rr = g.radius * Math.sqrt(rnd());
+    let x = g.center[0] + rr * Math.cos(th);
+    let y = (rnd() + rnd() - 1.0) * (0.18 + g.radius * 0.1);
+    let z = g.center[1] + rr * Math.sin(th);
+    if (focus) {
+      if (genreCol[i] !== genreFilter) continue;
+      x = (x - focus.center[0]) * zoom;
+      z = (z - focus.center[1]) * zoom;
+      y = y * 1.6;
+    }
+    const o = w * 8; w++;
+    buf[o] = x; buf[o + 1] = y; buf[o + 2] = z;
+    buf[o + 3] = 0.04 + 0.12 * ((lv[i] - lvMin) / (lvMax - lvMin || 1));
+    const [r, gg, b] = colourOf(ratingCol[i]);
+    buf[o + 4] = r; buf[o + 5] = gg; buf[o + 6] = b; buf[o + 7] = 0.45;
+  }
+  if (w !== cap) throw new Error(`buildPoints wrote ${w}, expected ${cap}`);
+  return buf;
+}

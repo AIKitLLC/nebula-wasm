@@ -1,0 +1,94 @@
+[
+ {
+  "id": 0,
+  "name": "Drama"
+ },
+ {
+  "id": 1,
+  "name": "Crime"
+ },
+ {
+  "id": 2,
+  "name": "Adventure"
+ },
+ {
+  "id": 3,
+  "name": "Action"
+ },
+ {
+  "id": 4,
+  "name": "Biography"
+ },
+ {
+  "id": 5,
+  "name": "Mystery"
+ },
+ {
+  "id": 6,
+  "name": "Comedy"
+ },
+ {
+  "id": 7,
+  "name": "Horror"
+ },
+ {
+  "id": 8,
+  "name": "Sci-Fi"
+ },
+ {
+  "id": 9,
+  "name": "Animation"
+ },
+ {
+  "id": 10,
+  "name": "Fantasy"
+ },
+ {
+  "id": 11,
+  "name": "Thriller"
+ },
+ {
+  "id": 12,
+  "name": "Documentary"
+ },
+ {
+  "id": 13,
+  "name": "Western"
+ },
+ {
+  "id": 14,
+  "name": "Romance"
+ },
+ {
+  "id": 15,
+  "name": "Unknown"
+ },
+ {
+  "id": 16,
+  "name": "Family"
+ },
+ {
+  "id": 17,
+  "name": "Music"
+ },
+ {
+  "id": 18,
+  "name": "Film-Noir"
+ },
+ {
+  "id": 19,
+  "name": "History"
+ },
+ {
+  "id": 20,
+  "name": "Musical"
+ },
+ {
+  "id": 21,
+  "name": "War"
+ },
+ {
+  "id": 22,
+  "name": "Adult"
+ }
+]
