@@ -104,26 +104,37 @@ uniform sampler2D Texture;
 uniform sampler2D u_bloom;
 uniform float u_bloom_strength;
 uniform float u_time;
+// Day 6 shader playground: every post knob is a uniform driven by the
+// selected look (see post_look). Look 0 reproduces the pre-Day-6
+// hardcoded values exactly, so the default image is unchanged.
+uniform float u_exposure;
+uniform float u_vig;
+uniform float u_grain_amt;
+uniform float u_ca_amt;
+uniform float u_sat;
 float rnd(vec2 co) { return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
     vec2 d = uv - vec2(0.5);
     float r2 = dot(d, d);
     // subtle chromatic aberration, growing toward the edges
-    vec2 off = d * r2 * 0.012;
+    vec2 off = d * r2 * u_ca_amt;
     vec3 col;
     col.r = texture2D(Texture, uv + off).r;
     col.g = texture2D(Texture, uv).g;
     col.b = texture2D(Texture, uv - off).b;
     // Day 2: add the blurred bright-pass back (fake bloom)
     col += texture2D(u_bloom, uv).rgb * u_bloom_strength;
+    // saturation around luma (1.0 = identity, 0.0 = monochrome)
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    col = mix(vec3(luma), col, u_sat);
     // vignette
-    col *= 1.0 - 0.55 * smoothstep(0.15, 0.85, r2);
+    col *= 1.0 - u_vig * smoothstep(0.15, 0.85, r2);
     // Reinhard rolloff: additive point overlap saturates the core; this
     // keeps bright areas in hue instead of clipping to white. Exposure
-    // 1.5x lifts mid-tones back up after the rolloff (still capped at 1).
-    col = (col * 1.5) / (1.0 + col * 1.5);
+    // lifts mid-tones back up after the rolloff (still capped at 1).
+    col = (col * u_exposure) / (1.0 + col * u_exposure);
     // film grain
-    col += (rnd(uv * (1.0 + fract(u_time))) - 0.5) * 0.045;
+    col += (rnd(uv * (1.0 + fract(u_time))) - 0.5) * u_grain_amt;
     gl_FragColor = vec4(col, 1.0);
 }
 "#;
@@ -402,6 +413,72 @@ fn shape_self_test() {
     let mean_travel = spiral.iter().zip(&sphere).map(|(a, b)| (*a - *b).length()).sum::<f32>() / n as f32;
     assert!(mean_travel > 2.0, "mean morph travel {mean_travel}");
     println!("SHAPE TEST PASS spiral_y={sp_y:.3} sphere_y={sph_y:.3} ring_y={ring_y:.3} ring_rad={ring_rad:.3} cube_out={cube_out:.3} travel={mean_travel:.2}");
+}
+
+// ---- Day 6 shader playground ----
+// Five post-processing looks over the existing post pass; P cycles
+// them, [ ] trim bloom and - = trim exposure on top of the look.
+// Look 0 ("original") is exactly the pre-Day-6 hardcoded pipeline
+// (bloom 0.55, threshold 0.72, exposure 1.5, vignette 0.55, grain
+// 0.045, CA 0.012, saturation 1.0), so the default image is unchanged
+// and every other look is a pure uniform change -- no new render path.
+#[derive(Clone, Copy)]
+struct PostLook {
+    name: &'static str,
+    bloom: f32,
+    threshold: f32,
+    exposure: f32,
+    vig: f32,
+    grain: f32,
+    ca: f32,
+    sat: f32,
+}
+const LOOK_COUNT: u8 = 5;
+fn post_look(idx: u8) -> PostLook {
+    match idx {
+        1 => PostLook { name: "cinema", bloom: 0.35, threshold: 0.78, exposure: 1.35, vig: 0.75, grain: 0.070, ca: 0.008, sat: 0.85 },
+        2 => PostLook { name: "dream", bloom: 1.10, threshold: 0.60, exposure: 1.65, vig: 0.35, grain: 0.020, ca: 0.020, sat: 1.15 },
+        3 => PostLook { name: "mono", bloom: 0.45, threshold: 0.72, exposure: 1.50, vig: 0.65, grain: 0.060, ca: 0.000, sat: 0.00 },
+        4 => PostLook { name: "vivid", bloom: 0.70, threshold: 0.68, exposure: 1.60, vig: 0.45, grain: 0.030, ca: 0.015, sat: 1.45 },
+        _ => PostLook { name: "original", bloom: 0.55, threshold: 0.72, exposure: 1.50, vig: 0.55, grain: 0.045, ca: 0.012, sat: 1.00 },
+    }
+}
+// Playground trims: [ ] adjust bloom, - = adjust exposure, clamped.
+fn trim_clamp(v: f32, delta: f32, lo: f32, hi: f32) -> f32 {
+    (v + delta).clamp(lo, hi)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn playground_self_test() {
+    let orig = post_look(0);
+    // look 0 must reproduce the pre-Day-6 pipeline bit-for-bit in values
+    assert_eq!(orig.name, "original");
+    assert!(orig.bloom == 0.55 && orig.threshold == 0.72 && orig.exposure == 1.50
+        && orig.vig == 0.55 && orig.grain == 0.045 && orig.ca == 0.012 && orig.sat == 1.00,
+        "look 0 == legacy constants");
+    let mut names = std::collections::HashSet::new();
+    for i in 0..LOOK_COUNT {
+        let l = post_look(i);
+        assert!(names.insert(l.name), "look names unique");
+        assert!(l.bloom >= 0.0 && l.bloom <= 1.5, "bloom sane");
+        assert!(l.threshold > 0.3 && l.threshold < 0.95, "threshold sane");
+        assert!(l.exposure >= 1.0 && l.exposure <= 2.0, "exposure sane");
+        assert!(l.vig >= 0.0 && l.vig <= 1.0 && l.grain >= 0.0 && l.grain <= 0.1, "vig/grain sane");
+        assert!(l.ca >= 0.0 && l.ca <= 0.03 && l.sat >= 0.0 && l.sat <= 1.6, "ca/sat sane");
+        if i > 0 {
+            let o = post_look(0);
+            assert!(l.bloom != o.bloom || l.exposure != o.exposure || l.sat != o.sat || l.vig != o.vig,
+                "look {i} differs from original");
+        }
+    }
+    assert_eq!(post_look(3).sat, 0.0, "mono is monochrome");
+    assert!(post_look(2).bloom > post_look(0).bloom, "dream blooms hardest");
+    // trims clamp at both ends
+    assert_eq!(trim_clamp(1.45, 0.1, 0.0, 1.5), 1.5);
+    assert_eq!(trim_clamp(0.05, -0.1, 0.0, 1.5), 0.0);
+    assert_eq!(trim_clamp(1.5, 0.1, 1.0, 2.0), 1.6);
+    println!("PLAYGROUND TEST PASS looks={} orig=({:.2},{:.2},{:.2},{:.2},{:.3},{:.3},{:.2})",
+        LOOK_COUNT, orig.bloom, orig.threshold, orig.exposure, orig.vig, orig.grain, orig.ca, orig.sat);
 }
 
 // Shared GalaxyPoint record reader: 8 x f32 per point -- xyz, size,
@@ -1268,6 +1345,7 @@ async fn main() {
         touch_self_test();
         hero_self_test();
         shape_self_test();
+        playground_self_test();
     }
 
     // LIVE player mode: the hosting page registered the rulite bridge
@@ -1315,6 +1393,11 @@ async fn main() {
             uniforms: vec![
                 UniformDesc::new("u_time", UniformType::Float1),
                 UniformDesc::new("u_bloom_strength", UniformType::Float1),
+                UniformDesc::new("u_exposure", UniformType::Float1),
+                UniformDesc::new("u_vig", UniformType::Float1),
+                UniformDesc::new("u_grain_amt", UniformType::Float1),
+                UniformDesc::new("u_ca_amt", UniformType::Float1),
+                UniformDesc::new("u_sat", UniformType::Float1),
             ],
             textures: vec!["u_bloom".to_string()],
             ..Default::default()
@@ -1401,6 +1484,20 @@ async fn main() {
         }
     }
     let mut chunks = build_chunks(&display_points);
+    // Day 6 shader playground state: current look + user trims on top
+    // (bloom trim in [0, 1.5], exposure trim in [1.0, 2.0] effective).
+    // NEBULA_TEST_LOOK=<0-4> (native only) pins a look for screenshots.
+    let mut look_idx: u8 = 0;
+    let mut bloom_trim: f32 = 0.0;
+    let mut exposure_trim: f32 = 0.0;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(s) = std::env::var("NEBULA_TEST_LOOK") {
+        if let Ok(v) = s.parse::<u8>() {
+            if v < LOOK_COUNT {
+                look_idx = v;
+            }
+        }
+    }
     // nebula haze (procedural galaxy only)
     let fog_chunks = if !data_mode { build_chunks(&generate_fog()) } else { Vec::new() };
 
@@ -1556,6 +1653,27 @@ async fn main() {
                 }
             }
             chunks = build_chunks(&display_points);
+        }
+
+        // Day 6 shader playground: P cycles the post look; [ ] trim
+        // bloom, - = trim exposure (effective values clamp in render).
+        // Switching look resets the trims so each look starts pure.
+        if is_key_pressed(KeyCode::P) {
+            look_idx = (look_idx + 1) % LOOK_COUNT;
+            bloom_trim = 0.0;
+            exposure_trim = 0.0;
+        }
+        if is_key_pressed(KeyCode::LeftBracket) {
+            bloom_trim = trim_clamp(bloom_trim, -0.1, -1.5, 1.5);
+        }
+        if is_key_pressed(KeyCode::RightBracket) {
+            bloom_trim = trim_clamp(bloom_trim, 0.1, -1.5, 1.5);
+        }
+        if is_key_pressed(KeyCode::Minus) {
+            exposure_trim = trim_clamp(exposure_trim, -0.1, -1.0, 1.0);
+        }
+        if is_key_pressed(KeyCode::Equal) {
+            exposure_trim = trim_clamp(exposure_trim, 0.1, -1.0, 1.0);
         }
 
         // Day 4 hero presets: keys 1-4 retarget the damped camera
@@ -1715,8 +1833,12 @@ async fn main() {
         }
 
         // ---- Day 2 fake bloom: bright-pass, blur ping-pong, composite ----
+        // Day 6: the active playground look drives threshold + post.
+        let look = post_look(look_idx);
+        let eff_bloom = trim_clamp(look.bloom, bloom_trim, 0.0, 1.5);
+        let eff_exposure = trim_clamp(look.exposure, exposure_trim, 1.0, 2.0);
         let (bw, bh) = (w / 2.0, h / 2.0);
-        bright_material.set_uniform("u_threshold", 0.72_f32);
+        bright_material.set_uniform("u_threshold", look.threshold);
         gl_use_material(&bright_material);
         rt_pass(bright_rt, &rt.texture, bw, bh);
         gl_use_default_material();
@@ -1735,7 +1857,12 @@ async fn main() {
         set_default_camera();
         clear_background(BLACK);
         post_material.set_uniform("u_time", now as f32);
-        post_material.set_uniform("u_bloom_strength", 0.55_f32);
+        post_material.set_uniform("u_bloom_strength", eff_bloom);
+        post_material.set_uniform("u_exposure", eff_exposure);
+        post_material.set_uniform("u_vig", look.vig);
+        post_material.set_uniform("u_grain_amt", look.grain);
+        post_material.set_uniform("u_ca_amt", look.ca);
+        post_material.set_uniform("u_sat", look.sat);
         post_material.set_texture("u_bloom", blur_b.texture.clone());
         gl_use_material(&post_material);
         // render-target texture is flipped on Y
@@ -1775,7 +1902,7 @@ async fn main() {
                     } else if touch_seen {
                         "drag orbit · pinch zoom · double-tap reset"
                     } else {
-                        "drag orbit · wheel zoom · dbl-click reset · Space pause · 1-4 hero views · M morph"
+                        "drag orbit · wheel zoom · dbl-click reset · Space pause · 1-4 hero views · M morph · P shader look"
                     }
                 ),
                 18.0 * ui,
@@ -1792,6 +1919,18 @@ async fn main() {
                     Color::new(0.55, 0.62, 0.9, 0.9),
                 );
             }
+            // Day 6: current shader-playground look, on its own line so
+            // it never collides with the shape / LIVE-query lines above.
+            draw_text(
+                &format!(
+                    "look: {} · bloom {:.2} · exposure {:.2} · P next look · [ ] bloom · - = exposure",
+                    look.name, eff_bloom, eff_exposure
+                ),
+                18.0 * ui,
+                98.0 * ui,
+                16.0 * ui,
+                Color::new(0.55, 0.62, 0.9, 0.9),
+            );
             if live_movies {
                 let min_rating = bridge::stat(bridge::STAT_MIN_RATING);
                 let rating_suffix = if min_rating > 0.0 {
