@@ -239,7 +239,17 @@
   </table>
   <p class="note"><b>Nói thẳng:</b> file export mặc định của Codex lặng lẽ bỏ 82% số cặp (giữ 63% synapse); con số “rich club ≈ 30%” đã công bố là tính chất của <i>ngưỡng lọc</i>, không phải của bộ não — ở độ phân giải đầy đủ, bậc &gt; 37 nằm dưới trung vị. Cổng exact: tập ≥5 của bảng mới khớp tuyệt đối từng cặp với bảng cũ. <b>G4 — fit trọng số theo super_class: kết quả ÂM, ghi nhận theo đúng ADR.</b> Mục tiêu hiệu chuẩn của chính Shiu (neuron motor nhanh nhất đạt 80% giới hạn refractory) không đạt được: bộ hệ số tốt nhất (central ×1,5 · visual_projection ×2,2 · ascending ×3,3 · motor ×1,5) chỉ tới 63,7% và phá vỡ điều kiện tự tắt (tail 1.128 &gt; cap 780) — khuếch đại đủ mạnh để tiến gần mục tiêu cũng chính là cơ chế làm mạng bùng như ở G1. Đây là giới hạn của lớp mô hình, không phải lỗi tìm kiếm.</p>
 
-  <p class="sub" style="margin-top:42px">Mã nguồn demo: thư mục <code>nebula-src/</code> trong <a href="https://github.com/AIKitLLC/nebula-wasm">repo GitHub</a> · Bản wasm hiện tại: 618.276 B raw · Trang này là tài liệu sống, cập nhật cùng mỗi quyết định kỹ thuật có chấm điểm.</p>
+  <h2>17. wasm-opt -Oz cho mọi wasm đã ship (2026-12-10)</h2>
+  <p>Vòng improve 2h chấm 5 ứng viên; wasm-opt thắng (69đ) vì khép kín, đo được chính xác và áp được cho cả 3 loại wasm trên trang. Chạy binaryen 132 <code>-Oz</code> (đã so với <code>-Os</code>/<code>-O2</code> — -Oz nhỏ nhất cho nebula và flybrain, rulite xấp xỉ ngang -Os):</p>
+  <table>
+    <tr><th>Wasm</th><th class="num">Raw trước → sau</th><th class="num">Gzip (python -9) trước → sau</th></tr>
+    <tr><td>nebula.wasm (5 bản sao: root, movies/, video/, live/, live-movies/)</td><td class="num">618.276 → <b>482.052 B (−22,0%)</b></td><td class="num">201.498 → <b>186.144 B (−7,6%)</b></td></tr>
+    <tr><td>rulite <code>rul_sqlite_wasm_bg.wasm</code> (live/, live-movies/)</td><td class="num">423.749 → <b>336.804 B (−20,5%)</b></td><td class="num">133.444 → <b>122.502 B (−8,2%)</b></td></tr>
+    <tr><td>flybrain.wasm</td><td class="num">596.769 → <b>461.931 B (−22,6%)</b></td><td class="num">194.130 → <b>177.948 B (−8,3%)</b></td></tr>
+  </table>
+  <p class="note"><b>Kiểm chứng trước khi ship:</b> <code>WebAssembly.validate</code> = true cho cả 3; danh sách imports/exports của bản -Oz khớp bản gốc từng mục (nebula giữ đủ 6 import <code>rulite_*</code>, 22 exports). Engine rulite -Oz chạy lại bộ kiểm chứng đầy đủ: smoke 1M rows <b>ALL PASS</b> (Q1 = 5.005.159.729, khớp engine native) và harness LIVE <b>ALL PASS</b> — slice_u16 khớp byte-exact tham chiếu ffmpeg ở 4/4 frame mẫu, group_by/filter_count_sum exact, layout Movies khớp points.bin đã ship. wasm-opt không đổi logic nên mục này không khẳng định gì mới về hình ảnh/FPS; lợi ích duy nhất là tải ít byte hơn.</p>
+
+  <p class="sub" style="margin-top:42px">Mã nguồn demo: thư mục <code>nebula-src/</code> trong <a href="https://github.com/AIKitLLC/nebula-wasm">repo GitHub</a> · Bản wasm hiện tại: 482.052 B raw (wasm-opt -Oz) · Trang này là tài liệu sống, cập nhật cùng mỗi quyết định kỹ thuật có chấm điểm.</p>
 </main>
 </body>
 </html>
