@@ -76,7 +76,19 @@ export function buildLayout(aggRows, totalRows) {
 // against an independent sort-based reference. Returns
 // [{row, title, year, rating, votes}] (title from the titles sidecar,
 // aligned by row index; may be null entries if the sidecar is absent).
-export function topByVotes({ titles, genreCol, votesCol, ratingCol, yearCol = null, runtimeCol = null, genreFilter = -1, minRating = 0, minYear = 0, maxYear = 9999, minVotes = 0, minRuntime = 0, maxRuntime = 9999, limit = 10 }) {
+// Title search predicate: case-insensitive substring on the
+// row-aligned titles sidecar. Empty query = off. A non-empty query
+// with no sidecar loaded matches NOTHING (honest: the page cannot
+// search titles it has not loaded; the page re-triggers the build
+// once the sidecar lands).
+export function titleMatches(title, titleQuery) {
+  if (!titleQuery) return true;
+  if (title == null) return false;
+  return title.toLowerCase().includes(titleQuery);
+}
+
+export function topByVotes({ titles, genreCol, votesCol, ratingCol, yearCol = null, runtimeCol = null, genreFilter = -1, minRating = 0, minYear = 0, maxYear = 9999, minVotes = 0, minRuntime = 0, maxRuntime = 9999, titleQuery = "", limit = 10 }) {
+  const q = (titleQuery || "").trim().toLowerCase();
   const out = [];
   const n = genreCol.length;
   for (let i = 0; i < n && out.length < limit; i++) {
@@ -85,6 +97,7 @@ export function topByVotes({ titles, genreCol, votesCol, ratingCol, yearCol = nu
     if (yearCol && (yearCol[i] < minYear || yearCol[i] > maxYear)) continue;
     if (votesCol[i] < minVotes) continue;
     if (runtimeCol && (runtimeCol[i] < minRuntime || runtimeCol[i] > maxRuntime)) continue;
+    if (!titleMatches(titles ? titles[i] : null, q)) continue;
     out.push({ row: i, title: titles ? titles[i] : null, year: yearCol ? yearCol[i] : 0, rating: ratingCol[i], votes: votesCol[i] });
   }
   return out;
@@ -92,7 +105,8 @@ export function topByVotes({ titles, genreCol, votesCol, ratingCol, yearCol = nu
 
 // The RNG stream always runs over ALL movies in row order, so a movie
 // keeps the same in-cluster position in both views.
-export function buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter, minRating = 0, yearCol = null, minYear = 0, maxYear = 9999, minVotes = 0, runtimeCol = null, minRuntime = 0, maxRuntime = 9999 }) {
+export function buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter, minRating = 0, yearCol = null, minYear = 0, maxYear = 9999, minVotes = 0, runtimeCol = null, minRuntime = 0, maxRuntime = 9999, titles = null, titleQuery = "" }) {
+  const titleQ = (titleQuery || "").trim().toLowerCase();
   const n = genreCol.length;
   let lvMin = Infinity, lvMax = -Infinity, rMin = Infinity, rMax = -Infinity;
   const lv = new Float64Array(n);
@@ -112,7 +126,7 @@ export function buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter
   // front, so allocate for the worst case and return a subarray;
   // without one the exact cap check below keeps the historical
   // behaviour byte-for-byte.
-  const filtered = minRating > 0 || minYear > 0 || maxYear < 9999 || minVotes > 0 || minRuntime > 0 || maxRuntime < 9999;
+  const filtered = minRating > 0 || minYear > 0 || maxYear < 9999 || minVotes > 0 || minRuntime > 0 || maxRuntime < 9999 || titleQ !== "";
   const cap = filtered ? n : (focus ? focus.count : n);
   const buf = new Float32Array(cap * 8);
   const rnd = makeRng(0x5eedn);
@@ -133,6 +147,7 @@ export function buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter
     if (yearCol && (yearCol[i] < minYear || yearCol[i] > maxYear)) continue;
     if (votesCol[i] < minVotes) continue;
     if (runtimeCol && (runtimeCol[i] < minRuntime || runtimeCol[i] > maxRuntime)) continue;
+    if (!titleMatches(titles ? titles[i] : null, titleQ)) continue;
     const o = w * 8; w++;
     buf[o] = x; buf[o + 1] = y; buf[o + 2] = z;
     buf[o + 3] = 0.04 + 0.12 * ((lv[i] - lvMin) / (lvMax - lvMin || 1));

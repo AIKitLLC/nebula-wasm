@@ -95,6 +95,11 @@
       <option value="151,9999">Trên 150 phút</option>
     </select>
   </div>
+  <div style="margin-top:6px;display:flex;align-items:center;gap:8px">
+    <span style="flex:none">Tìm theo tên</span>
+    <input id="titlesearch" type="search" placeholder="vd: matrix, alien…" autocomplete="off"
+      style="flex:1;min-width:0;background:#101736;color:#dfe6ff;border:1px solid #26305e;border-radius:6px;padding:4px 8px;font:13px system-ui,sans-serif">
+  </div>
   <div id="genres" style="margin-top:8px"></div>
   <div id="top10title" style="margin-top:8px;color:#aebfff;font-weight:600">Top 10 theo số votes</div>
   <div id="top10"></div>
@@ -119,6 +124,7 @@ let minVotes = 0; // votes filter (0 = off); Rust reads via rulite_stat(11)
 let runtimeMin = 0, runtimeMax = 9999; // runtime filter (0..9999 = off); Rust reads via rulite_stat(12/13)
 let viewRev = 0;   // bumped on any view-param change; Rust polls it via rulite_stat(7)
 let titlesArr = null, lastGenre = -1; // titles sidecar (row-aligned); last view built by buildFor
+let titleQuery = ""; // title substring search ("" = off); same predicate in buildPoints + topByVotes
 
 // Per-view Top 10 panel: recomputed with the SAME filter predicate the
 // galaxy build uses, from the column slices already in memory. Rows are
@@ -128,7 +134,7 @@ function renderTop() {
   if (!titlesArr || !genreCol) return;
   const top = topByVotes({ titles: titlesArr, genreCol, votesCol, ratingCol, yearCol, runtimeCol,
     genreFilter: lastGenre, minRating, minYear: eraMin, maxYear: eraMax, minVotes,
-    minRuntime: runtimeMin, maxRuntime: runtimeMax });
+    minRuntime: runtimeMin, maxRuntime: runtimeMax, titleQuery });
   const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   document.getElementById("top10title").textContent =
     "Top " + top.length + " theo votes — view hiện tại";
@@ -148,6 +154,7 @@ async function loadTitles() {
     catch (e2) { titlesArr = null; /* static global top-10 remains */ }
   }
   renderTop();
+  if (titleQuery) viewRev++; // re-apply a search typed before the sidecar landed
 }
 
 function refreshAggregates() {
@@ -177,14 +184,14 @@ function buildFor(genre, dstPtr, capFloats) {
   ratingCol = engine.slice_values("movies", 0, totalRows, 2);
   yearCol = engine.slice_values("movies", 0, totalRows, 3);
   runtimeCol = engine.slice_values("movies", 0, totalRows, 4);
-  const pts = buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter: genre, minRating, yearCol, minYear: eraMin, maxYear: eraMax, minVotes, runtimeCol, minRuntime: runtimeMin, maxRuntime: runtimeMax });
+  const pts = buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter: genre, minRating, yearCol, minYear: eraMin, maxYear: eraMax, minVotes, runtimeCol, minRuntime: runtimeMin, maxRuntime: runtimeMax, titles: titlesArr, titleQuery });
   lastGenre = genre;
   renderTop();
   lastBuildMs = performance.now() - a;
   const view = new Float32Array(wasm_memory.buffer, dstPtr, capFloats);
   view.set(pts.subarray(0, Math.min(pts.length, capFloats)));
   // stats line
-  if (minRating > 0 || eraMin > 0 || eraMax < 9999 || minVotes > 0 || runtimeMin > 0 || runtimeMax < 9999) {
+  if (minRating > 0 || eraMin > 0 || eraMax < 9999 || minVotes > 0 || runtimeMin > 0 || runtimeMax < 9999 || titleQuery !== "") {
     // Filtered view: the displayed count is the exact survivor count of
     // the build above (cross-checked in the Node harness against an
     // independent JS count and the engine's own filter_count_sum).
@@ -198,6 +205,7 @@ function buildFor(genre, dstPtr, capFloats) {
       (runtimeMax < 9999 && runtimeMin === 0 ? " · ≤ " + runtimeMax + " phút" :
         runtimeMin > 0 && runtimeMax >= 9999 ? " · > " + (runtimeMin - 1) + " phút" :
         runtimeMin > 0 ? " · " + runtimeMin + "–" + runtimeMax + " phút" : "") +
+      (titleQuery !== "" ? " · tên chứa \"" + titleQuery + "\"" : "") +
       " · " + (pts.length / 8).toLocaleString("en-US") +
       " phim · query " + lastBuildMs.toFixed(2) + " ms";
   } else if (genre < 0) {
@@ -247,6 +255,11 @@ document.getElementById("era").addEventListener("change", (ev) => {
 document.getElementById("minvotes").addEventListener("change", (ev) => {
   minVotes = Number(ev.target.value);
   viewRev++; // same rebuild trigger as the rating slider
+});
+
+document.getElementById("titlesearch").addEventListener("input", (ev) => {
+  titleQuery = ev.target.value.trim().toLowerCase();
+  viewRev++; // same rebuild trigger as the other filters
 });
 
 document.getElementById("runtime").addEventListener("change", (ev) => {
