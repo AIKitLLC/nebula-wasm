@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA HARD — macroquad pushed to its limit: real meshes, lit city, real-time shadows</title>
+<meta name="description" content="NEBULA HARD pushes Rust + macroquad to its visual limit: a procedural low-poly city of real meshes (not points), a Blinn-Phong sun with hemisphere ambient, a real-time 1024x1024 shadow map, glowing windows and a hero craft on a banking flight loop — all in one WebAssembly binary.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="NEBULA HARD — macroquad at its limit">
+<meta property="og:description" content="Real meshes, real lighting, real-time shadows: a procedural dusk city diorama rendered by Rust + macroquad in WebAssembly.">
+<meta property="og:url" content="https://aikitllc.github.io/nebula-wasm/hard/">
+<meta property="og:image" content="https://aikitllc.github.io/nebula-wasm/og-image.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA HARD needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the city cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<div style="position:fixed;right:12px;top:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.85;z-index:10;text-align:right">Procedural city · real meshes · real-time shadow map<br>cinematic camera — drag to take over, C to resume</div>
+</body>
+</html>

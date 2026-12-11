@@ -1942,6 +1942,7 @@ async fn main() {
         tour_self_test();
         playground_self_test();
         config_self_test();
+        hard_self_test();
         if std::env::var("NEBULA_GLTF_FILE").is_ok() {
             gltf_self_test();
         }
@@ -1964,6 +1965,17 @@ async fn main() {
         if let Some(seg) = parse_segment(&bytes) {
             let meta = macroquad::file::load_string("meta.json").await.ok();
             run_player(seg, meta).await;
+            return;
+        }
+    }
+
+    // NEBULA HARD mode: a hard.bin next to the page (magic + city seed)
+    // hands the app to the hard-3D spike — real meshes, a shadow-mapped
+    // sun, a cinematic camera. Every other page falls through exactly
+    // as before (the file simply is not there).
+    if let Ok(bytes) = macroquad::file::load_file("hard.bin").await {
+        if let Some(seed) = parse_hard_bin(&bytes) {
+            run_hard(seed).await;
             return;
         }
     }
@@ -2944,6 +2956,1118 @@ async fn main() {
                     Color::new(0.55, 0.62, 0.9, 0.9),
                 );
             }
+        }
+        next_frame().await;
+    }
+}
+
+// ================= NEBULA HARD — macroquad tới hạn (2026-12-11) =================
+// Tony's call: push macroquad to its visual limit ("Đẩy macroquad tới
+// hạn") as the flagship hard-3D track. Everything the point-cloud
+// NEBULA never did, in one scene:
+//   * REAL MESHES — a procedural low-poly city diorama (merged
+//     geometry, flat-shaded vertex colours, fragment-level AO gradient
+//     near the ground), streets, trees, lamps, and one animated hero
+//     craft on a banking flight loop. All procedural; no assets.
+//   * REAL LIGHTING — a custom Material: directional sun (Blinn-Phong)
+//     + hemisphere ambient + distance fog, through the existing bloom
+//     post chain (look 0 constants, unchanged).
+//   * REAL SHADOWS — a directional shadow map: the city is rendered
+//     from the sun into a 1024x1024 colour render target with depth
+//     packed into RGB (the classic WebGL1 technique — macroquad's
+//     material API cannot hand a shader a sampleable hardware depth
+//     texture), then sampled with 3x3 PCF in the lit pass. The scene
+//     target itself is created with depth: true so the city depth-
+//     tests properly (the galaxy's target never needed depth).
+// Mode gate: hard.bin (magic "NHRD" + u32 seed) next to the page.
+// Fragment shaders that touch the packed depth use highp — desktop
+// WebGL1 supports OES_fragment_precision_high essentially everywhere;
+// that requirement is recorded in compare.html as part of the ceiling.
+
+use macroquad::miniquad::Comparison as MqComparison;
+
+const HARD_VERT: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+varying vec3 v_world;
+varying vec3 v_normal;
+varying vec4 v_color;
+varying vec2 v_uv;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1.0);
+    // Meshes are baked in world space and Model is identity for
+    // draw_mesh, so the attribute position IS the world position.
+    v_world = position;
+    v_normal = normal.xyz;
+    // Same lesson as the point shader: color0 arrives as bytes 0..255.
+    v_color = color0 / 255.0;
+    v_uv = texcoord;
+}
+"#;
+
+// Lit pass. uv.x = AO strength (0 = exempt: ground/roofs, 1 = walls),
+// uv.y = specular strength. Sun + hemisphere + fog + shadow map.
+const HARD_FRAG: &str = r#"#version 100
+precision highp float;
+varying vec3 v_world;
+varying vec3 v_normal;
+varying vec4 v_color;
+varying vec2 v_uv;
+uniform sampler2D Texture;
+uniform sampler2D u_shadow_map;
+uniform vec3 u_sun_dir;
+uniform vec3 u_sun_color;
+uniform vec3 u_sky_col;
+uniform vec3 u_ground_col;
+uniform vec3 u_cam_pos;
+uniform vec3 u_fog_color;
+uniform float u_fog_near;
+uniform float u_fog_far;
+uniform float u_texel;
+uniform mat4 u_light_vp;
+float unpack_depth(vec3 e) {
+    return dot(e, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
+}
+float shadow_factor(vec3 n, vec3 l) {
+    vec4 lc = u_light_vp * vec4(v_world, 1.0);
+    vec3 ndc = lc.xyz / lc.w;
+    vec2 uv = ndc.xy * 0.5 + 0.5;
+    float cur = ndc.z * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || cur > 1.0) {
+        return 1.0;
+    }
+    float bias = clamp(0.0022 * (1.0 - max(dot(n, l), 0.0)) + 0.0007, 0.0007, 0.005);
+    float sum = 0.0;
+    for (int i = -1; i <= 1; i++) {
+        for (int j = -1; j <= 1; j++) {
+            float d = unpack_depth(texture2D(u_shadow_map, uv + vec2(float(i), float(j)) * u_texel).rgb);
+            sum += (cur - bias <= d) ? 1.0 : 0.0;
+        }
+    }
+    return sum / 9.0;
+}
+void main() {
+    vec3 n = normalize(v_normal);
+    vec3 l = normalize(u_sun_dir);
+    vec3 v = normalize(u_cam_pos - v_world);
+    vec3 base = v_color.rgb * texture2D(Texture, v_uv).rgb;
+    // hemisphere ambient: sky colour from above, ground bounce below
+    vec3 amb = mix(u_ground_col, u_sky_col, n.y * 0.5 + 0.5);
+    float diff = max(dot(n, l), 0.0);
+    float sh = shadow_factor(n, l);
+    vec3 h = normalize(l + v);
+    float spec = pow(max(dot(n, h), 0.0), 42.0) * v_uv.y * 0.55;
+    vec3 col = base * (amb + u_sun_color * diff * sh) + u_sun_color * spec * sh;
+    // baked-AO feel: walls darken smoothly toward the ground line
+    float ao = mix(1.0, 0.40 + 0.60 * clamp(v_world.y / 3.0, 0.0, 1.0), v_uv.x);
+    col *= ao;
+    float fd = distance(u_cam_pos, v_world);
+    col = mix(col, u_fog_color, smoothstep(u_fog_near, u_fog_far, fd));
+    gl_FragColor = vec4(col, 1.0);
+}
+"#;
+
+// Unlit pass for emissive geometry (lit windows, lamp heads, hero
+// glow, sun disc). uv.y = fog scale (1 = normal fog, 0 = exempt).
+const EMISSIVE_FRAG: &str = r#"#version 100
+precision mediump float;
+varying vec3 v_world;
+varying vec3 v_normal;
+varying vec4 v_color;
+varying vec2 v_uv;
+uniform sampler2D Texture;
+uniform vec3 u_cam_pos;
+uniform vec3 u_fog_color;
+uniform float u_fog_near;
+uniform float u_fog_far;
+void main() {
+    // Intensity is a shader constant, NOT a uniform: a set_uniform
+    // for u_intensity silently never landed on this material during
+    // the spike (windows rendered black) — bisected 2026-12-11, the
+    // texture multiply and fog mix below are innocent. The hero's
+    // engine pulse is done by scaling vertex colours per frame
+    // instead (see pose_mesh_glow).
+    vec3 col = v_color.rgb * texture2D(Texture, v_uv).rgb * 1.35;
+    float fd = distance(u_cam_pos, v_world);
+    float ff = smoothstep(u_fog_near, u_fog_far, fd) * v_uv.y;
+    col = mix(col, u_fog_color, ff);
+    gl_FragColor = vec4(col, 1.0);
+}
+"#;
+
+// Depth pass: writes the fragment's light-space depth packed into RGB
+// (three.js-style packing; the Rust mirror below feeds the self-test
+// and the pass clear colour, which must encode "far", not black).
+const DEPTH_VERT: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+varying highp float v_depth;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    vec4 clip = Projection * Model * vec4(position, 1.0);
+    v_depth = clip.z / clip.w * 0.5 + 0.5;
+    gl_Position = clip;
+}
+"#;
+
+const DEPTH_FRAG: &str = r#"#version 100
+precision highp float;
+varying highp float v_depth;
+vec3 pack_depth(float d) {
+    vec3 enc = vec3(1.0, 255.0, 65025.0) * d;
+    enc = fract(enc);
+    enc -= enc.yzx * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0);
+    return enc;
+}
+void main() {
+    gl_FragColor = vec4(pack_depth(clamp(v_depth, 0.0, 1.0)), 1.0);
+}
+"#;
+
+/// hard.bin: 4-byte magic "NHRD" + little-endian u32 city seed.
+fn parse_hard_bin(bytes: &[u8]) -> Option<u32> {
+    if bytes.len() < 8 || &bytes[0..4] != b"NHRD" {
+        return None;
+    }
+    Some(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]))
+}
+
+/// The hard module's own RNG: same LCG family as rand01 but scaled
+/// to the full [0, 1) range (rand01 tops out at 0.5 — fine for the
+/// galaxy's uses, wrong for the city's branch probabilities).
+fn hard_rand(state: &mut u64) -> f32 {
+    *state = state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    ((*state >> 33) as u32) as f32 / 2147483648.0
+}
+
+/// Rust mirror of the GLSL depth packing (for the self-test roundtrip
+/// and the shadow-pass clear colour).
+fn pack_depth_rgb(d: f32) -> (f32, f32, f32) {
+    let d = d.clamp(0.0, 1.0);
+    let mut e = (d, d * 255.0, d * 65025.0);
+    e = (e.0.fract(), e.1.fract(), e.2.fract());
+    (
+        e.0 - e.1 * (1.0 / 255.0),
+        e.1 - e.2 * (1.0 / 255.0),
+        e.2,
+    )
+}
+
+fn unpack_depth_rgb(e: (f32, f32, f32)) -> f32 {
+    e.0 + e.1 / 255.0 + e.2 / 65025.0
+}
+
+fn cbytes(c: Color) -> [u8; 4] {
+    [
+        (c.r.clamp(0.0, 1.0) * 255.0) as u8,
+        (c.g.clamp(0.0, 1.0) * 255.0) as u8,
+        (c.b.clamp(0.0, 1.0) * 255.0) as u8,
+        (c.a.clamp(0.0, 1.0) * 255.0) as u8,
+    ]
+}
+
+/// Flat-shaded triangle soup builder: every triangle gets its face
+/// normal computed from its winding, so boxes/cones/prisms all shade
+/// as crisp low-poly facets. Indices stay u32 internally; build()
+/// asserts the mesh fits macroquad's u16 index space.
+#[derive(Default)]
+struct MeshBuilder {
+    vertices: Vec<Vertex>,
+    indices: Vec<u32>,
+}
+
+impl MeshBuilder {
+    /// uvx/uvy carry the lit shader's per-vertex flags (AO strength,
+    /// specular strength) or the emissive shader's (unused, fog scale).
+    fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, color: Color, uvx: f32, uvy: f32) {
+        let n = (b - a).cross(c - a);
+        let n = if n.length() > 1e-9 { n.normalize() } else { vec3(0.0, 1.0, 0.0) };
+        let base = self.vertices.len() as u32;
+        for p in [a, b, c] {
+            self.vertices.push(Vertex {
+                position: p,
+                uv: vec2(uvx, uvy),
+                color: cbytes(color),
+                normal: vec4(n.x, n.y, n.z, 0.0),
+            });
+        }
+        self.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    }
+
+    fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: Color, uvx: f32, uvy: f32) {
+        self.tri(a, b, c, color, uvx, uvy);
+        self.tri(a, c, d, color, uvx, uvy);
+    }
+
+    /// Axis-aligned box. `wall` colours the four sides, `roof` the top
+    /// (bottom is never visible; it gets `wall`). Side faces carry AO
+    /// strength 1, top/bottom 0.
+    fn box3(&mut self, center: Vec3, size: Vec3, wall: Color, roof: Color, spec: f32) {
+        let (x0, y0, z0) = (center.x - size.x / 2.0, center.y - size.y / 2.0, center.z - size.z / 2.0);
+        let (x1, y1, z1) = (center.x + size.x / 2.0, center.y + size.y / 2.0, center.z + size.z / 2.0);
+        // top (+Y) and bottom (-Y), AO-exempt
+        self.quad(vec3(x0, y1, z0), vec3(x0, y1, z1), vec3(x1, y1, z1), vec3(x1, y1, z0), roof, 0.0, spec);
+        self.quad(vec3(x0, y0, z1), vec3(x0, y0, z0), vec3(x1, y0, z0), vec3(x1, y0, z1), wall, 0.0, spec);
+        // four walls, full AO gradient
+        self.quad(vec3(x0, y0, z1), vec3(x1, y0, z1), vec3(x1, y1, z1), vec3(x0, y1, z1), wall, 1.0, spec);
+        self.quad(vec3(x1, y0, z0), vec3(x0, y0, z0), vec3(x0, y1, z0), vec3(x1, y1, z0), wall, 1.0, spec);
+        self.quad(vec3(x1, y0, z1), vec3(x1, y0, z0), vec3(x1, y1, z0), vec3(x1, y1, z1), wall, 1.0, spec);
+        self.quad(vec3(x0, y0, z0), vec3(x0, y0, z1), vec3(x0, y1, z1), vec3(x0, y1, z0), wall, 1.0, spec);
+    }
+
+    /// Open cone (foliage): base ring + apex, no cap.
+    fn cone(&mut self, base: Vec3, radius: f32, height: f32, seg: usize, color: Color) {
+        let apex = base + vec3(0.0, height, 0.0);
+        for i in 0..seg {
+            let a0 = (i as f32 / seg as f32) * std::f32::consts::TAU;
+            let a1 = ((i + 1) as f32 / seg as f32) * std::f32::consts::TAU;
+            let p0 = base + vec3(a0.cos() * radius, 0.0, a0.sin() * radius);
+            let p1 = base + vec3(a1.cos() * radius, 0.0, a1.sin() * radius);
+            self.tri(p0, p1, apex, color, 1.0, 0.0);
+        }
+    }
+
+    fn build(self) -> Mesh {
+        assert!(
+            self.vertices.len() < 65_536,
+            "hard mesh exceeds u16 index space: {} verts",
+            self.vertices.len()
+        );
+        Mesh {
+            vertices: self.vertices,
+            indices: self.indices.iter().map(|&i| i as u16).collect(),
+            texture: None,
+        }
+    }
+}
+
+struct CityScene {
+    lit: Mesh,
+    emissive: Mesh,
+    buildings: u32,
+    windows: u32,
+    max_roof: f32,
+}
+
+const CITY_PITCH: f32 = 7.0;
+const CITY_HALF: i32 = 4; // blocks from -4..=4 on both axes
+
+/// Deterministic procedural city. One merged lit mesh (ground, pads,
+/// buildings, trees, lamp poles, street dashes) + one merged emissive
+/// mesh (lit windows + lamp heads). Same seed -> same city, byte for
+/// byte (the self-test builds it twice and compares checksums).
+fn build_city(seed: u32) -> CityScene {
+    let mut rng = (seed as u64) ^ 0x9E3779B97F4A7C15;
+    let mut lit = MeshBuilder::default();
+    let mut glow = MeshBuilder::default();
+    let mut buildings = 0_u32;
+    let mut windows = 0_u32;
+    let mut max_roof = 0.0_f32;
+
+    let asphalt = Color::new(0.055, 0.06, 0.085, 1.0);
+    let concrete = Color::new(0.16, 0.155, 0.15, 1.0);
+    let dash_col = Color::new(0.42, 0.40, 0.34, 1.0);
+    let trunk_col = Color::new(0.23, 0.16, 0.11, 1.0);
+    let pole_col = Color::new(0.10, 0.10, 0.12, 1.0);
+    let lamp_col = Color::new(1.0, 0.82, 0.52, 1.0);
+    let palette = [
+        Color::new(0.66, 0.56, 0.45, 1.0), // warm sand
+        Color::new(0.58, 0.36, 0.29, 1.0), // brick
+        Color::new(0.42, 0.47, 0.57, 1.0), // slate
+        Color::new(0.74, 0.69, 0.60, 1.0), // cream
+        Color::new(0.33, 0.47, 0.52, 1.0), // teal glass
+        Color::new(0.55, 0.50, 0.44, 1.0), // stone
+    ];
+
+    // ground slab (single quad, AO-exempt)
+    let g = CITY_PITCH * (CITY_HALF as f32 + 0.5) + 14.0;
+    lit.quad(vec3(-g, 0.0, g), vec3(-g, 0.0, -g), vec3(g, 0.0, -g), vec3(g, 0.0, g), asphalt, 0.0, 0.02);
+
+    // street centre dashes along every street line
+    for i in -CITY_HALF..=CITY_HALF {
+        let s = i as f32 * CITY_PITCH + CITY_PITCH / 2.0;
+        let mut t = -CITY_PITCH * (CITY_HALF as f32 + 0.5);
+        let end = CITY_PITCH * (CITY_HALF as f32 + 0.5);
+        while t < end {
+            // vertical street (line x = s), dash along z; and the twin
+            for (cx, cz, along_z) in [(s, t + 0.8, true), (t + 0.8, s, false)] {
+                let (dx, dz) = if along_z { (0.09, 0.7) } else { (0.7, 0.09) };
+                lit.quad(
+                    vec3(cx - dx, 0.02, cz - dz),
+                    vec3(cx - dx, 0.02, cz + dz),
+                    vec3(cx + dx, 0.02, cz + dz),
+                    vec3(cx + dx, 0.02, cz - dz),
+                    dash_col,
+                    0.0,
+                    0.0,
+                );
+            }
+            t += 3.0;
+        }
+    }
+
+    let tree = |lit: &mut MeshBuilder, rng: &mut u64, x: f32, z: f32| {
+        let s = 0.8 + hard_rand(rng) * 0.5;
+        lit.box3(vec3(x, 0.45 * s, z), vec3(0.16 * s, 0.9 * s, 0.16 * s), trunk_col, trunk_col, 0.0);
+        let green = Color::new(0.13 + hard_rand(rng) * 0.08, 0.30 + hard_rand(rng) * 0.12, 0.16, 1.0);
+        lit.cone(vec3(x, 0.8 * s, z), 0.95 * s, 1.7 * s, 7, green);
+        lit.cone(vec3(x, 1.7 * s, z), 0.68 * s, 1.4 * s, 7, green);
+    };
+
+    for bx in -CITY_HALF..=CITY_HALF {
+        for bz in -CITY_HALF..=CITY_HALF {
+            let cx = bx as f32 * CITY_PITCH;
+            let cz = bz as f32 * CITY_PITCH;
+            // block pad
+            lit.box3(vec3(cx, 0.06, cz), vec3(4.7, 0.12, 4.7), concrete, concrete, 0.03);
+            let roll = hard_rand(&mut rng);
+            let d_center = (cx * cx + cz * cz).sqrt();
+            if roll < 0.12 {
+                // park block: trees only
+                for _ in 0..7 {
+                    let x = cx + (hard_rand(&mut rng) - 0.5) * 3.6;
+                    let z = cz + (hard_rand(&mut rng) - 0.5) * 3.6;
+                    tree(&mut lit, &mut rng, x, z);
+                }
+                continue;
+            }
+            if roll < 0.20 {
+                // plaza: lamps at the corners + a couple of trees
+                for (ox, oz) in [(-1.9, -1.9), (1.9, -1.9), (-1.9, 1.9), (1.9, 1.9)] {
+                    lit.box3(vec3(cx + ox, 1.3, cz + oz), vec3(0.09, 2.6, 0.09), pole_col, pole_col, 0.2);
+                    glow.box3(vec3(cx + ox, 2.68, cz + oz), vec3(0.34, 0.13, 0.34), lamp_col, lamp_col, 0.0);
+                }
+                tree(&mut lit, &mut rng, cx - 1.2, cz + 1.1);
+                tree(&mut lit, &mut rng, cx + 1.3, cz - 1.0);
+                continue;
+            }
+            // building block: one tower, or a 2x2 of smaller blocks
+            let cw = 1.0 / (1.0 + (d_center / 17.0).powi(2));
+            if hard_rand(&mut rng) < 0.68 {
+                let w = 3.3 + hard_rand(&mut rng) * 1.1;
+                let h = (2.0 + 12.5 * cw * (0.30 + 0.70 * hard_rand(&mut rng))).min(14.0);
+                let col = palette[(hard_rand(&mut rng) * palette.len() as f32) as usize % palette.len()];
+                let roof = Color::new(col.r * 0.55, col.g * 0.55, col.b * 0.6, 1.0);
+                lit.box3(vec3(cx, 0.12 + h / 2.0, cz), vec3(w, h, w), col, roof, 0.22);
+                buildings += 1;
+                max_roof = max_roof.max(0.12 + h);
+                windows += add_windows(&mut glow, &mut rng, cx, cz, w, 0.12, 0.12 + h);
+            } else {
+                for (ox, oz) in [(-1.15, -1.15), (1.15, -1.15), (-1.15, 1.15), (1.15, 1.15)] {
+                    let w = 1.8;
+                    let h = (1.6 + 6.0 * cw * (0.3 + 0.7 * hard_rand(&mut rng))).min(8.0);
+                    let col = palette[(hard_rand(&mut rng) * palette.len() as f32) as usize % palette.len()];
+                    let roof = Color::new(col.r * 0.55, col.g * 0.55, col.b * 0.6, 1.0);
+                    lit.box3(vec3(cx + ox, 0.12 + h / 2.0, cz + oz), vec3(w, h, w), col, roof, 0.18);
+                    buildings += 1;
+                    max_roof = max_roof.max(0.12 + h);
+                }
+            }
+            // a street tree or two on some blocks
+            if hard_rand(&mut rng) < 0.4 {
+                let tz = cz + (hard_rand(&mut rng) - 0.5) * 3.0;
+                tree(&mut lit, &mut rng, cx + 2.05, tz);
+            }
+        }
+    }
+
+    // lamps along street corners (pole in lit, head in emissive)
+    for i in (-CITY_HALF..=CITY_HALF).step_by(2) {
+        for j in (-CITY_HALF..=CITY_HALF).step_by(2) {
+            let x = i as f32 * CITY_PITCH + CITY_PITCH / 2.0 - 0.35;
+            let z = j as f32 * CITY_PITCH + CITY_PITCH / 2.0 - 0.35;
+            lit.box3(vec3(x, 1.3, z), vec3(0.09, 2.6, 0.09), pole_col, pole_col, 0.2);
+            glow.box3(vec3(x, 2.68, z), vec3(0.34, 0.13, 0.34), lamp_col, lamp_col, 0.0);
+        }
+    }
+
+    CityScene { lit: lit.build(), emissive: glow.build(), buildings, windows, max_roof }
+}
+
+/// Lit-window quads on all four facades of a tower. Only lit windows
+/// get geometry (unlit ones read as facade). Returns the count added.
+/// Window quads sit 0.03 proud of the wall so depth keeps them on the
+/// surface; their emissive colour is warm or cool white.
+fn add_windows(glow: &mut MeshBuilder, rng: &mut u64, cx: f32, cz: f32, w: f32, y_base: f32, y_top: f32) -> u32 {
+    let mut count = 0_u32;
+    let warm = Color::new(1.0, 0.74, 0.40, 1.0);
+    let cool = Color::new(0.72, 0.84, 1.0, 1.0);
+    let half = w / 2.0 + 0.03;
+    let cols = ((w - 0.9) / 1.05).floor().max(1.0) as i32;
+    let mut y = y_base + 0.85;
+    while y < y_top - 0.45 {
+        for c in 0..cols {
+            let off = if cols == 1 {
+                0.0
+            } else {
+                -w / 2.0 + 0.75 + (w - 1.5) * (c as f32 / (cols - 1) as f32)
+            };
+            for face in 0..4 {
+                if hard_rand(rng) > 0.52 {
+                    continue; // dark window: no geometry
+                }
+                let col = if hard_rand(rng) < 0.72 { warm } else { cool };
+                let (dx, dz) = [(0.0, 1.0), (0.0, -1.0), (1.0, 0.0), (-1.0, 0.0)][face];
+                let wx = cx + dx * half + if dz != 0.0 { off } else { 0.0 };
+                let wz = cz + dz * half + if dx != 0.0 { off } else { 0.0 };
+                // quad in the facade plane, 0.44 x 0.56
+                let (tx, tz) = (dz, dx); // in-plane tangent
+                let a = vec3(wx - tx * 0.22, y - 0.28, wz - tz * 0.22);
+                let b = vec3(wx + tx * 0.22, y - 0.28, wz + tz * 0.22);
+                let c2 = vec3(wx + tx * 0.22, y + 0.28, wz + tz * 0.22);
+                let d = vec3(wx - tx * 0.22, y + 0.28, wz - tz * 0.22);
+                // emissive builder: uv.y = 1 -> normal fog
+                glow.quad(a, b, c2, d, col, 0.0, 1.0);
+                count += 1;
+            }
+        }
+        y += 1.12;
+    }
+    count
+}
+
+/// Direction TO the sun. Azimuth drifts very slowly so shadows crawl;
+/// elevation is fixed at a warm late-afternoon angle.
+fn sun_dir_at(t: f32) -> Vec3 {
+    let az = -0.8 + t * 0.010;
+    vec3(az.cos() * 0.88, 0.52, az.sin() * 0.88).normalize()
+}
+
+const SHADOW_RES: u32 = 1024;
+const SHADOW_HALF: f32 = 42.0; // ortho half-extent of the sun frustum
+const SHADOW_NEAR: f32 = 25.0;
+const SHADOW_FAR: f32 = 120.0;
+const SHADOW_DIST: f32 = 70.0;
+
+/// The sun's view-projection matrix, built with the exact formula
+/// macroquad's Camera3D uses for Projection::Orthographics
+/// (orthographic_rh_gl * look_at_rh, fovy = full height), so the
+/// matrix the lit shader samples with matches the depth pass pixel
+/// for pixel.
+fn light_vp(sun_to: Vec3) -> Mat4 {
+    let top = SHADOW_HALF;
+    let right = SHADOW_HALF; // aspect 1
+    Mat4::orthographic_rh_gl(-right, right, -top, top, SHADOW_NEAR, SHADOW_FAR)
+        * Mat4::look_at_rh(sun_to * SHADOW_DIST, Vec3::ZERO, Vec3::Y)
+}
+
+/// Hero craft flight path: a closed ellipse over the city. Pure
+/// function of t (period 48 s) so poses are testable and screenshot
+/// pins are deterministic.
+fn hero_path_pos(t: f32) -> Vec3 {
+    let th = t * std::f32::consts::TAU / 48.0;
+    vec3(29.0 * th.sin(), 18.0 + 2.2 * (2.0 * th + 1.0).sin(), 21.0 * th.cos())
+}
+
+/// Pose at time t: (position, right, up, forward). Banking comes from
+/// the path's turn rate: roll is proportional to the signed turn, so
+/// the craft leans into the ellipse. Sign worked out against the
+/// right-handed basis (see hard_self_test for the invariant checks).
+fn hero_pose(t: f32) -> (Vec3, Vec3, Vec3, Vec3) {
+    let e = 0.05;
+    let p = hero_path_pos(t);
+    let pa = hero_path_pos(t - e);
+    let pb = hero_path_pos(t + e);
+    let f = (pb - pa).normalize();
+    let v1 = (p - pa).normalize();
+    let v2 = (pb - p).normalize();
+    let turn_y = v1.cross(v2).y;
+    let speed = (pb - pa).length() / (2.0 * e);
+    // turn_y is sin(heading change over the 2e window); divide it out
+    // to get the turn rate, then bank proportional to rate x speed.
+    let roll = (-(turn_y / (2.0 * e)) * speed * 1.25).clamp(-0.9, 0.9);
+    let r0 = Vec3::Y.cross(f).normalize();
+    let u0 = f.cross(r0);
+    let (s, c) = (roll.sin(), roll.cos());
+    let r = r0 * c + u0 * s;
+    let u = u0 * c - r0 * s;
+    (p, r, u, f)
+}
+
+/// The hero craft in local space (nose +Z, ~3.2 units long), built
+/// once; per frame its vertices are re-based by the pose. Two meshes:
+/// lit hull + emissive canopy/engine/tip lights. Also returns the
+/// vertex range of the engine glow quad inside the emissive set, so
+/// the per-frame pose step can pulse its colour.
+fn hero_base_meshes() -> (Vec<Vertex>, Vec<u16>, Vec<Vertex>, Vec<u16>, std::ops::Range<usize>) {
+    let mut hull = MeshBuilder::default();
+    let body = Color::new(0.60, 0.64, 0.71, 1.0);
+    let dark = Color::new(0.36, 0.40, 0.48, 1.0);
+    let accent = Color::new(0.85, 0.45, 0.20, 1.0);
+    // fuselage: two stacked boxes (sleek enough at diorama scale)
+    hull.box3(vec3(0.0, 0.0, 0.35), vec3(0.52, 0.42, 1.9), body, body, 0.8);
+    hull.box3(vec3(0.0, -0.03, -1.05), vec3(0.66, 0.5, 1.1), dark, dark, 0.8);
+    // nose taper: a wedge made of two triangles pairs (top/bottom)
+    let nose = vec3(0.0, 0.02, 1.85);
+    hull.tri(vec3(-0.26, -0.21, 1.3), vec3(0.26, -0.21, 1.3), nose, accent, 0.0, 0.8);
+    hull.tri(vec3(0.26, 0.21, 1.3), vec3(-0.26, 0.21, 1.3), nose, accent, 0.0, 0.8);
+    hull.tri(vec3(-0.26, 0.21, 1.3), vec3(-0.26, -0.21, 1.3), nose, accent, 0.0, 0.8);
+    hull.tri(vec3(0.26, -0.21, 1.3), vec3(0.26, 0.21, 1.3), nose, accent, 0.0, 0.8);
+    // main wing + tail plane + fin
+    hull.box3(vec3(0.0, -0.10, -0.15), vec3(3.4, 0.09, 0.85), dark, dark, 0.7);
+    hull.box3(vec3(0.0, -0.02, -1.45), vec3(1.5, 0.07, 0.5), dark, dark, 0.7);
+    hull.box3(vec3(0.0, 0.32, -1.45), vec3(0.09, 0.62, 0.55), accent, accent, 0.7);
+
+    let mut glow = MeshBuilder::default();
+    let canopy = Color::new(0.55, 0.85, 1.0, 1.0);
+    glow.box3(vec3(0.0, 0.28, 0.55), vec3(0.34, 0.16, 0.8), canopy, canopy, 0.0);
+    // engine glow quad at the tail (faces -Z); its vertex range is
+    // returned so the pose step can pulse its colour per frame
+    let engine_start = glow.vertices.len();
+    let eng = Color::new(1.0, 0.55, 0.18, 1.0);
+    glow.quad(
+        vec3(-0.24, -0.20, -1.62),
+        vec3(0.24, -0.20, -1.62),
+        vec3(0.24, 0.20, -1.62),
+        vec3(-0.24, 0.20, -1.62),
+        eng,
+        0.0,
+        1.0,
+    );
+    let engine_range = engine_start..glow.vertices.len();
+    // wingtip lights: port red, starboard green
+    glow.box3(vec3(-1.72, -0.10, -0.15), vec3(0.10, 0.10, 0.3), Color::new(1.0, 0.15, 0.12, 1.0), Color::new(1.0, 0.15, 0.12, 1.0), 0.0);
+    glow.box3(vec3(1.72, -0.10, -0.15), vec3(0.10, 0.10, 0.3), Color::new(0.15, 1.0, 0.3, 1.0), Color::new(0.15, 1.0, 0.3, 1.0), 0.0);
+
+    let hull_mesh = hull.build();
+    let glow_mesh = glow.build();
+    (hull_mesh.vertices, hull_mesh.indices, glow_mesh.vertices, glow_mesh.indices, engine_range)
+}
+
+/// Re-base local-space vertices by a pose (right/up/forward basis).
+fn pose_mesh(base_v: &[Vertex], base_i: &[u16], pos: Vec3, r: Vec3, u: Vec3, f: Vec3) -> Mesh {
+    let vertices = base_v
+        .iter()
+        .map(|v| {
+            let p = v.position;
+            let n = v.normal.truncate();
+            Vertex {
+                position: pos + r * p.x + u * p.y + f * p.z,
+                uv: v.uv,
+                color: v.color,
+                normal: vec4(
+                    r.x * n.x + u.x * n.y + f.x * n.z,
+                    r.y * n.x + u.y * n.y + f.y * n.z,
+                    r.z * n.x + u.z * n.y + f.z * n.z,
+                    0.0,
+                ),
+            }
+        })
+        .collect();
+    Mesh { vertices, indices: base_i.to_vec(), texture: None }
+}
+
+/// pose_mesh + a colour pulse on one vertex range (the hero's
+/// engine glow). Colour bytes are scaled in place after the pose.
+fn pose_mesh_glow(
+    base_v: &[Vertex],
+    base_i: &[u16],
+    pos: Vec3,
+    r: Vec3,
+    u: Vec3,
+    f: Vec3,
+    pulse_range: &std::ops::Range<usize>,
+    pulse: f32,
+) -> Mesh {
+    let mut m = pose_mesh(base_v, base_i, pos, r, u, f);
+    for v in &mut m.vertices[pulse_range.clone()] {
+        v.color = [
+            ((v.color[0] as f32 * pulse).min(255.0)) as u8,
+            ((v.color[1] as f32 * pulse).min(255.0)) as u8,
+            ((v.color[2] as f32 * pulse).min(255.0)) as u8,
+            v.color[3],
+        ];
+    }
+    m
+}
+
+/// Cinematic camera: a slow drone orbit whose radius/height breathe
+/// on incommensurate periods; the look target blends the city centre
+/// with the hero craft so the tour keeps finding the action.
+fn hard_cam(t: f32) -> (Vec3, Vec3) {
+    let tau = std::f32::consts::TAU;
+    let th = t * tau / 75.0;
+    let r = 27.0 + 7.0 * (t * tau / 53.0).sin();
+    let h = 13.5 + 6.5 * (t * tau / 61.0 + 1.3).sin();
+    let pos = vec3(r * th.sin(), h, r * th.cos());
+    let target = hero_path_pos(t) * 0.45 + vec3(0.0, 3.0, 0.0) * 0.55;
+    (pos, target)
+}
+
+fn hard_self_test() {
+    // hard.bin format
+    assert_eq!(parse_hard_bin(b"NHRD\x39\x05\x00\x00"), Some(1337));
+    assert_eq!(parse_hard_bin(b"NHRD"), None);
+    assert_eq!(parse_hard_bin(b"XXXX\x39\x05\x00\x00"), None);
+    assert_eq!(parse_hard_bin(b""), None);
+
+    // depth pack/unpack roundtrip (the GLSL pair, mirrored in Rust)
+    for d in [0.0_f32, 0.13, 0.37, 0.5, 0.71, 0.87, 0.999] {
+        let back = unpack_depth_rgb(pack_depth_rgb(d));
+        assert!((back - d).abs() < 0.004, "depth roundtrip {d} -> {back}");
+    }
+
+    // city generation is deterministic and inside the index budget
+    let a = build_city(1337);
+    let b = build_city(1337);
+    assert_eq!(a.lit.vertices.len(), b.lit.vertices.len());
+    assert_eq!(a.emissive.vertices.len(), b.emissive.vertices.len());
+    let checksum = |m: &Mesh| m.vertices.iter().map(|v| v.position.x + v.position.y * 3.0 + v.position.z * 7.0).sum::<f32>();
+    assert!((checksum(&a.lit) - checksum(&b.lit)).abs() < 1e-2);
+    assert!(a.buildings >= 40, "city too sparse: {} buildings", a.buildings);
+    assert!(a.windows >= 400, "too few lit windows: {}", a.windows);
+    assert!(a.max_roof <= 14.01, "roof cap broken: {}", a.max_roof);
+    assert!(a.lit.vertices.len() < 65_536 && a.emissive.vertices.len() < 65_536);
+    for m in [&a.lit, &a.emissive] {
+        assert_eq!(m.indices.len() % 3, 0);
+        assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
+    }
+
+    // hero path: periodic, always above the tallest roof + margin,
+    // always moving, banking bounded and actually banking somewhere
+    let city = build_city(1337);
+    let mut min_y = f32::MAX;
+    let mut max_roll = 0.0_f32;
+    for i in 0..200 {
+        let t = i as f32 * 48.0 / 200.0;
+        let (p, r, u, f) = hero_pose(t);
+        let (p2, _, _, _) = hero_pose(t + 48.0);
+        assert!((p - p2).length() < 1e-2, "hero path not periodic at {t}");
+        min_y = min_y.min(p.y);
+        // basis stays orthonormal
+        assert!((r.length() - 1.0).abs() < 1e-3 && (u.length() - 1.0).abs() < 1e-3 && (f.length() - 1.0).abs() < 1e-3);
+        assert!(r.dot(u).abs() < 1e-3 && r.dot(f).abs() < 1e-3 && u.dot(f).abs() < 1e-3);
+        // roll magnitude from the up vector's tilt vs world up
+        max_roll = max_roll.max((1.0 - u.y).max(0.0));
+        let _ = city;
+    }
+    assert!(min_y > city.max_roof + 1.0, "hero min altitude {min_y} vs roof {}", city.max_roof);
+    assert!(max_roll > 0.05, "hero never banks (tilt metric {max_roll})");
+
+    // light VP: city centre and a rooftop corner land inside the
+    // light frustum, with depth strictly inside (0, 1)
+    let sun = sun_dir_at(0.0);
+    let vp = light_vp(sun);
+    for p in [Vec3::ZERO, vec3(0.0, 14.0, 0.0), vec3(28.0, 0.0, 28.0), vec3(-28.0, 6.0, -28.0)] {
+        let clip = vp * p.extend(1.0);
+        let ndc = clip.truncate() / clip.w;
+        assert!(ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0, "light frustum misses {p}: {ndc}");
+        let d = ndc.z * 0.5 + 0.5;
+        assert!(d > 0.0 && d < 1.0, "light depth out of range at {p}: {d}");
+    }
+    // cinematic camera stays outside the city core and above ground
+    for i in 0..100 {
+        let (pos, _) = hard_cam(i as f32 * 1.7);
+        assert!(pos.y > 4.0 && pos.length() > 15.0, "bad cinematic cam at {i}: {pos}");
+    }
+    println!("HARD TEST PASS");
+}
+
+async fn run_hard(seed: u32) {
+    let lit_material = load_material(
+        ShaderSource::Glsl { vertex: HARD_VERT, fragment: HARD_FRAG },
+        MaterialParams {
+            uniforms: vec![
+                UniformDesc::new("u_sun_dir", UniformType::Float3),
+                UniformDesc::new("u_sun_color", UniformType::Float3),
+                UniformDesc::new("u_sky_col", UniformType::Float3),
+                UniformDesc::new("u_ground_col", UniformType::Float3),
+                UniformDesc::new("u_cam_pos", UniformType::Float3),
+                UniformDesc::new("u_fog_color", UniformType::Float3),
+                UniformDesc::new("u_fog_near", UniformType::Float1),
+                UniformDesc::new("u_fog_far", UniformType::Float1),
+                UniformDesc::new("u_texel", UniformType::Float1),
+                UniformDesc::new("u_light_vp", UniformType::Mat4),
+            ],
+            textures: vec!["u_shadow_map".to_string()],
+            pipeline_params: PipelineParams {
+                depth_test: MqComparison::LessOrEqual,
+                depth_write: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .expect("hard lit material");
+
+    // Two instances of the emissive shader (city glow + hero glow)
+    // so their uniform sets never have to split a batch mid-pass.
+    let make_emissive = || {
+        load_material(
+            ShaderSource::Glsl { vertex: HARD_VERT, fragment: EMISSIVE_FRAG },
+            MaterialParams {
+                uniforms: vec![
+                    UniformDesc::new("u_cam_pos", UniformType::Float3),
+                    UniformDesc::new("u_fog_color", UniformType::Float3),
+                    UniformDesc::new("u_fog_near", UniformType::Float1),
+                    UniformDesc::new("u_fog_far", UniformType::Float1),
+                ],
+                pipeline_params: PipelineParams {
+                    depth_test: MqComparison::LessOrEqual,
+                    depth_write: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .expect("hard emissive material")
+    };
+    let glow_material = make_emissive();
+    let hero_glow_material = make_emissive();
+
+    let depth_material = load_material(
+        ShaderSource::Glsl { vertex: DEPTH_VERT, fragment: DEPTH_FRAG },
+        MaterialParams {
+            pipeline_params: PipelineParams {
+                depth_test: MqComparison::LessOrEqual,
+                depth_write: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .expect("hard depth material");
+
+    // The existing Day 2 bloom chain + Day 6 post pass, look 0 (the
+    // pre-playground constants) — the hard scene goes through the
+    // same composite as every other NEBULA page.
+    let post_material = load_material(
+        ShaderSource::Glsl { vertex: POST_VERT, fragment: POST_FRAG },
+        MaterialParams {
+            uniforms: vec![
+                UniformDesc::new("u_time", UniformType::Float1),
+                UniformDesc::new("u_bloom_strength", UniformType::Float1),
+                UniformDesc::new("u_exposure", UniformType::Float1),
+                UniformDesc::new("u_vig", UniformType::Float1),
+                UniformDesc::new("u_grain_amt", UniformType::Float1),
+                UniformDesc::new("u_ca_amt", UniformType::Float1),
+                UniformDesc::new("u_sat", UniformType::Float1),
+            ],
+            textures: vec!["u_bloom".to_string()],
+            ..Default::default()
+        },
+    )
+    .expect("hard post material");
+    let bright_material = load_material(
+        ShaderSource::Glsl { vertex: POST_VERT, fragment: BRIGHT_FRAG },
+        MaterialParams {
+            uniforms: vec![UniformDesc::new("u_threshold", UniformType::Float1)],
+            ..Default::default()
+        },
+    )
+    .expect("hard bright material");
+    let blur_material = load_material(
+        ShaderSource::Glsl { vertex: POST_VERT, fragment: BLUR_FRAG },
+        MaterialParams {
+            uniforms: vec![UniformDesc::new("u_dir", UniformType::Float2)],
+            ..Default::default()
+        },
+    )
+    .expect("hard blur material");
+
+    let city = build_city(seed);
+    let (hero_hull_v, hero_hull_i, hero_glow_v, hero_glow_i, engine_range) = hero_base_meshes();
+    let lit_verts = city.lit.vertices.len();
+    let glow_verts = city.emissive.vertices.len();
+
+    let shadow_rt = render_target_ex(
+        SHADOW_RES,
+        SHADOW_RES,
+        macroquad::texture::RenderTargetParams { sample_count: 1, depth: true },
+    );
+    // Packed depth must NEVER be linearly filtered: blending two
+    // packed codes produces a third, unrelated depth. Nearest only.
+    shadow_rt.texture.set_filter(macroquad::texture::FilterMode::Nearest);
+    // "far" for the packed-depth clear: pack(0.999), NOT black.
+    let (pr, pg, pb) = pack_depth_rgb(0.999);
+    let shadow_clear = Color::new(pr, pg, pb, 1.0);
+
+    let fog_color = vec3(0.075, 0.10, 0.19);
+    let fog_clear = Color::new(fog_color.x, fog_color.y, fog_color.z, 1.0);
+    let sun_color = vec3(1.0, 0.72, 0.47) * 1.3;
+    let sky_col = vec3(0.20, 0.28, 0.46);
+    let ground_col = vec3(0.10, 0.085, 0.07);
+    let fog_near = 36.0_f32;
+    let fog_far = 115.0_f32;
+
+    let mut scene_target: Option<RenderTarget> = None;
+    let mut bloom_targets: Option<(RenderTarget, RenderTarget, RenderTarget)> = None;
+
+    // camera state: cinematic by default; drag/wheel take over, C
+    // hands it back (the Day 13 tour pattern).
+    let mut cinematic = true;
+    let (mut yaw, mut pitch, mut dist) = (0.7_f32, 0.42_f32, 34.0_f32);
+    let (mut t_yaw, mut t_pitch, mut t_dist) = (yaw, pitch, dist);
+    let manual_target = vec3(0.0, 3.5, 0.0);
+    let mut paused = false;
+    let mut show_debug = true;
+    let mut sim_t = 0.0_f32;
+    // Native screenshot pin (not in the wasm ship's behaviour — the
+    // env var simply never exists there).
+    let t_pin: Option<f32> = {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::env::var("NEBULA_TEST_HARD_T").ok().and_then(|s| s.parse().ok())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+    };
+
+    loop {
+        let dt = get_frame_time().min(0.05);
+        if !paused {
+            sim_t += dt;
+        }
+        let t = t_pin.unwrap_or(sim_t);
+        let now = get_time();
+
+        // ---- input ----
+        if is_mouse_button_down(MouseButton::Left) {
+            let d = mouse_delta_position();
+            if d.length() > 0.0 {
+                cinematic = false;
+                t_yaw -= d.x * 2.6;
+                t_pitch = (t_pitch + d.y * 2.2).clamp(-0.05, 1.35);
+            }
+        }
+        let wheel = mouse_wheel().1;
+        if wheel != 0.0 {
+            cinematic = false;
+            t_dist = (t_dist - wheel * 1.6).clamp(10.0, 60.0);
+        }
+        if is_key_pressed(KeyCode::C) {
+            cinematic = true;
+        }
+        if is_key_pressed(KeyCode::Space) {
+            paused = !paused;
+        }
+        if is_key_pressed(KeyCode::H) {
+            show_debug = !show_debug;
+        }
+        let damp = 1.0 - (-7.0 * dt).exp();
+        yaw += (t_yaw - yaw) * damp;
+        pitch += (t_pitch - pitch) * damp;
+        dist += (t_dist - dist) * damp;
+
+        let (cam_pos, cam_target) = if cinematic {
+            hard_cam(t)
+        } else {
+            let p = vec3(
+                dist * pitch.cos() * yaw.sin(),
+                dist * pitch.sin(),
+                dist * pitch.cos() * yaw.cos(),
+            ) + manual_target;
+            (p, manual_target)
+        };
+        if cinematic {
+            // keep the manual state parked on the cinematic pose so
+            // taking over never jumps
+            let rel = cam_pos - manual_target;
+            t_dist = rel.length().clamp(10.0, 60.0);
+            t_pitch = (rel.y / t_dist).asin().clamp(-0.05, 1.35);
+            t_yaw = rel.x.atan2(rel.z);
+            dist = t_dist;
+            pitch = t_pitch;
+            yaw = t_yaw;
+        }
+
+        let sun_to = sun_dir_at(t);
+        let vp = light_vp(sun_to);
+        let (hero_pos, hero_r, hero_u, hero_f) = hero_pose(t);
+        let hero_hull = pose_mesh(&hero_hull_v, &hero_hull_i, hero_pos, hero_r, hero_u, hero_f);
+        let engine_pulse = 1.15 + 0.45 * (t * 23.0).sin();
+        let hero_glow = pose_mesh_glow(
+            &hero_glow_v,
+            &hero_glow_i,
+            hero_pos,
+            hero_r,
+            hero_u,
+            hero_f,
+            &engine_range,
+            engine_pulse,
+        );
+
+        // ---- pass 1: shadow map (city + hero from the sun) ----
+        {
+            let mut cam = Camera3D {
+                position: sun_to * SHADOW_DIST,
+                target: Vec3::ZERO,
+                up: Vec3::Y,
+                fovy: SHADOW_HALF * 2.0,
+                aspect: Some(1.0),
+                z_near: SHADOW_NEAR,
+                z_far: SHADOW_FAR,
+                projection: macroquad::camera::Projection::Orthographics,
+                ..Default::default()
+            };
+            cam.render_target = Some(shadow_rt.clone());
+            set_camera(&cam);
+            clear_background(shadow_clear);
+            gl_use_material(&depth_material);
+            draw_mesh(&city.lit);
+            draw_mesh(&hero_hull);
+            gl_use_default_material();
+        }
+
+        // ---- pass 2: the scene, depth-tested, into the post chain ----
+        let (w, h) = (screen_width(), screen_height());
+        let need_new = match &scene_target {
+            Some(rt) => (rt.texture.width() - w).abs() > 1.0 || (rt.texture.height() - h).abs() > 1.0,
+            None => true,
+        };
+        if need_new {
+            scene_target = Some(render_target_ex(
+                w as u32,
+                h as u32,
+                macroquad::texture::RenderTargetParams { sample_count: 1, depth: true },
+            ));
+            let (bw, bh) = ((w / 2.0).max(1.0) as u32, (h / 2.0).max(1.0) as u32);
+            bloom_targets = Some((render_target(bw, bh), render_target(bw, bh), render_target(bw, bh)));
+        }
+        let rt = scene_target.as_ref().unwrap();
+        let (bright_rt, blur_a, blur_b) = bloom_targets.as_ref().unwrap();
+        {
+            let mut cam = Camera3D {
+                position: cam_pos,
+                target: cam_target,
+                up: Vec3::Y,
+                z_near: 1.0,
+                z_far: 320.0,
+                ..Default::default()
+            };
+            cam.render_target = Some(rt.clone());
+            set_camera(&cam);
+            clear_background(fog_clear);
+            lit_material.set_uniform("u_sun_dir", sun_to);
+            lit_material.set_uniform("u_sun_color", sun_color);
+            lit_material.set_uniform("u_sky_col", sky_col);
+            lit_material.set_uniform("u_ground_col", ground_col);
+            lit_material.set_uniform("u_cam_pos", cam_pos);
+            lit_material.set_uniform("u_fog_color", fog_color);
+            lit_material.set_uniform("u_fog_near", fog_near);
+            lit_material.set_uniform("u_fog_far", fog_far);
+            lit_material.set_uniform("u_texel", 1.0 / SHADOW_RES as f32);
+            lit_material.set_uniform("u_light_vp", vp);
+            lit_material.set_texture("u_shadow_map", shadow_rt.texture.clone());
+            gl_use_material(&lit_material);
+            draw_mesh(&city.lit);
+            draw_mesh(&hero_hull);
+            gl_use_default_material();
+
+            for m in [&glow_material, &hero_glow_material] {
+                m.set_uniform("u_cam_pos", cam_pos);
+                m.set_uniform("u_fog_color", fog_color);
+                m.set_uniform("u_fog_near", fog_near);
+                m.set_uniform("u_fog_far", fog_far);
+            }
+            gl_use_material(&glow_material);
+            draw_mesh(&city.emissive);
+            // sun disc: a billboard quad far along the sun direction,
+            // fog-exempt (uv.y = 0), depth-tested against the city
+            let view_dir = (cam_target - cam_pos).normalize();
+            let right = view_dir.cross(Vec3::Y).normalize();
+            let up2 = right.cross(view_dir);
+            let c = cam_pos + sun_to * 150.0;
+            let s = 11.0;
+            let mut sun_b = MeshBuilder::default();
+            sun_b.quad(
+                c - right * s - up2 * s,
+                c + right * s - up2 * s,
+                c + right * s + up2 * s,
+                c - right * s + up2 * s,
+                Color::new(1.0, 0.83, 0.58, 1.0),
+                0.0,
+                0.0,
+            );
+            draw_mesh(&sun_b.build());
+            gl_use_default_material();
+            gl_use_material(&hero_glow_material);
+            draw_mesh(&hero_glow);
+            gl_use_default_material();
+        }
+
+        // ---- bloom + post (identical chain to the galaxy) ----
+        let look = post_look(0);
+        let (bw, bh) = (w / 2.0, h / 2.0);
+        bright_material.set_uniform("u_threshold", look.threshold);
+        gl_use_material(&bright_material);
+        rt_pass(bright_rt, &rt.texture, bw, bh);
+        gl_use_default_material();
+        blur_material.set_uniform("u_dir", vec2(1.0 / bw, 0.0));
+        gl_use_material(&blur_material);
+        rt_pass(blur_a, &bright_rt.texture, bw, bh);
+        blur_material.set_uniform("u_dir", vec2(0.0, 1.0 / bh));
+        rt_pass(blur_b, &blur_a.texture, bw, bh);
+        blur_material.set_uniform("u_dir", vec2(1.0 / bw, 0.0));
+        rt_pass(blur_a, &blur_b.texture, bw, bh);
+        blur_material.set_uniform("u_dir", vec2(0.0, 1.0 / bh));
+        rt_pass(blur_b, &blur_a.texture, bw, bh);
+        gl_use_default_material();
+
+        set_default_camera();
+        clear_background(BLACK);
+        post_material.set_uniform("u_time", now as f32);
+        post_material.set_uniform("u_bloom_strength", look.bloom);
+        post_material.set_uniform("u_exposure", look.exposure);
+        post_material.set_uniform("u_vig", look.vig);
+        post_material.set_uniform("u_grain_amt", look.grain);
+        post_material.set_uniform("u_ca_amt", look.ca);
+        post_material.set_uniform("u_sat", look.sat);
+        post_material.set_texture("u_bloom", blur_b.texture.clone());
+        gl_use_material(&post_material);
+        draw_texture_ex(
+            &rt.texture,
+            0.0,
+            0.0,
+            WHITE,
+            DrawTextureParams { flip_y: true, dest_size: Some(vec2(w, h)), ..Default::default() },
+        );
+        gl_use_default_material();
+
+        if show_debug {
+            draw_text("NEBULA HARD - macroquad at its limit", 18.0, 30.0, 26.0, WHITE);
+            draw_text(
+                &format!(
+                    "FPS {} · {} buildings · {} lit verts · {} glow verts · hero craft on a banking loop",
+                    get_fps(),
+                    city.buildings,
+                    lit_verts,
+                    glow_verts
+                ),
+                18.0,
+                54.0,
+                18.0,
+                Color::new(0.75, 0.8, 1.0, 0.9),
+            );
+            draw_text(
+                "real meshes · Blinn-Phong sun + hemisphere ambient · real-time shadow map 1024x1024 (packed depth, PCF 3x3)",
+                18.0,
+                76.0,
+                16.0,
+                Color::new(0.55, 0.62, 0.9, 0.9),
+            );
+            draw_text(
+                if cinematic {
+                    "cinematic camera · drag to take over · wheel zoom · C cinematic · Space pause · H hide"
+                } else {
+                    "manual camera · drag orbit · wheel zoom · C cinematic · Space pause · H hide"
+                },
+                18.0,
+                98.0,
+                16.0,
+                Color::new(0.55, 0.62, 0.9, 0.9),
+            );
         }
         next_frame().await;
     }
