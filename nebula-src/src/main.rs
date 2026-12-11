@@ -3082,8 +3082,9 @@ void main() {
     vec3 h = normalize(l + v);
     float spec = pow(max(dot(n, h), 0.0), 42.0) * v_uv.y * 0.55;
     vec3 col = base * (amb + u_sun_color * diff * sh) + u_sun_color * spec * sh;
+
     // baked-AO feel: walls darken smoothly toward the ground line
-    float ao = mix(1.0, 0.40 + 0.60 * clamp(v_world.y / 3.0, 0.0, 1.0), v_uv.x);
+    float ao = mix(1.0, 0.55 + 0.45 * clamp(v_world.y / 3.0, 0.0, 1.0), v_uv.x);
     col *= ao;
     float fd = distance(u_cam_pos, v_world);
     col = mix(col, u_fog_color, smoothstep(u_fog_near, u_fog_far, fd));
@@ -3111,7 +3112,7 @@ void main() {
     // texture multiply and fog mix below are innocent. The hero's
     // engine pulse is done by scaling vertex colours per frame
     // instead (see pose_mesh_glow).
-    vec3 col = v_color.rgb * texture2D(Texture, v_uv).rgb * 1.35;
+    vec3 col = v_color.rgb * texture2D(Texture, v_uv).rgb * 1.50;
     float fd = distance(u_cam_pos, v_world);
     float ff = smoothstep(u_fog_near, u_fog_far, fd) * v_uv.y;
     col = mix(col, u_fog_color, ff);
@@ -3270,11 +3271,14 @@ void main() {
     vec4 rc = u_refl_vp * vec4(v_world, 1.0);
     vec2 ruv = rc.xy / rc.w * 0.5 + 0.5;
     ruv += n.xz * 0.05;
-    vec3 refl = texture2D(u_refl_map, clamp(ruv, 0.001, 0.999)).rgb;
+    // v3 (§41): reflection gained 1.30x and the deep colour lifted
+    // ~1.6x along its OWN teal-navy hue, toward the horizon colour
+    // the water actually reflects — brighter, never greyer.
+    vec3 refl = texture2D(u_refl_map, clamp(ruv, 0.001, 0.999)).rgb * 1.30;
     float fres = pow(1.0 - max(v.y, 0.0), 3.0);
-    fres = mix(0.05, 1.0, fres);
+    fres = mix(0.10, 1.0, fres);
     float sh = shadow_factor(v_world);
-    vec3 deep = vec3(0.020, 0.075, 0.115);
+    vec3 deep = vec3(0.034, 0.118, 0.180);
     vec3 col = mix(deep, refl, fres);
     vec3 hv = normalize(normalize(u_sun_dir) + v);
     float ndh = max(dot(n, hv), 0.0);
@@ -3484,7 +3488,11 @@ fn build_city(seed: u32) -> CityScene {
     // tallest ones carry antenna masts + beacons
     let mut towers: Vec<(f32, f32, f32, f32, f32, bool)> = Vec::new(); // (h, cx, cz, w, roof_y, has_mast)
 
-    let asphalt = Color::new(0.055, 0.06, 0.085, 1.0);
+    // v3 round 2 (§41): lifted ~1.75x along its own blue-grey hue —
+    // dusk asphalt holds a sky sheen, it is not a black hole; this
+    // was the last big crushed-black reservoir (the street canyon's
+    // road plane).
+    let asphalt = Color::new(0.10, 0.105, 0.145, 1.0);
     let concrete = Color::new(0.16, 0.155, 0.15, 1.0);
     let dash_col = Color::new(0.42, 0.40, 0.34, 1.0);
     let trunk_col = Color::new(0.23, 0.16, 0.11, 1.0);
@@ -3500,12 +3508,19 @@ fn build_city(seed: u32) -> CityScene {
     ];
 
     // ground slab (single quad, AO-exempt): land only — everything
-    // past SHORE_Z is bay, covered by the water plane
+    // past SHORE_Z is bay, covered by the water plane.
+    // WINDING FIX (v3, §41): the original corner order made quad()'s
+    // cross-product normal point DOWN (0,-1,0), so the slab only
+    // ever received the hemisphere's ground-bounce term — the road
+    // rendered ~0/255 in every grade, the single biggest "too dark"
+    // reservoir in the scene (found by bisect: ambient-only debug
+    // render + magenta/green material tags). Corners now run the
+    // other way around so the normal points up like the dashes'.
     lit.quad(
         vec3(-85.0, 0.0, SHORE_Z),
-        vec3(-85.0, 0.0, -85.0),
-        vec3(85.0, 0.0, -85.0),
         vec3(85.0, 0.0, SHORE_Z),
+        vec3(85.0, 0.0, -85.0),
+        vec3(-85.0, 0.0, -85.0),
         asphalt,
         0.0,
         0.02,
@@ -4475,13 +4490,19 @@ async fn run_hard(seed: u32) {
     let fog_clear = Color::new(fog_color.x, fog_color.y, fog_color.z, 1.0);
     let sun_color = vec3(1.0, 0.60, 0.32) * 1.5;
     let sun_tint = vec3(1.0, 0.55, 0.26);
-    let sky_col = vec3(0.26, 0.28, 0.44);
-    let ground_col = vec3(0.17, 0.11, 0.075);
+    // v3 layer pass (2026-12-11, §41): Tony read v2 as much too dark.
+    // Measured cause: shadow-side facades sat at ~21/255 with 10–18%
+    // of pixels crushed under 8. The lift stays INSIDE the golden-
+    // hour palette: shadow fill is the sky's own blue-hour ambient
+    // (same hue, ~1.35x), ground bounce stays warm brown (~1.5x) —
+    // no neutral-grey or context-free brightness anywhere.
+    let sky_col = vec3(0.40, 0.43, 0.65);
+    let ground_col = vec3(0.30, 0.19, 0.125);
     let fog_near = 34.0_f32;
     let fog_far = 120.0_f32;
     // ACES post constants for this page (see HARD_POST_FRAG).
-    let (post_threshold, post_bloom, post_exposure) = (0.55_f32, 0.9_f32, 1.05_f32);
-    let (post_vig, post_grain, post_ca, post_sat) = (0.50_f32, 0.035_f32, 0.010_f32, 1.12_f32);
+    let (post_threshold, post_bloom, post_exposure) = (0.55_f32, 0.9_f32, 1.28_f32);
+    let (post_vig, post_grain, post_ca, post_sat) = (0.40_f32, 0.035_f32, 0.010_f32, 1.12_f32);
 
     let mut scene_target: Option<RenderTarget> = None;
     let mut refl_target: Option<RenderTarget> = None;
