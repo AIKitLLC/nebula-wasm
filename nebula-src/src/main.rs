@@ -22,10 +22,26 @@ uniform mat4 Model;
 uniform mat4 Projection;
 uniform float u_angle;
 uniform float u_time;
+// Day 11 audio-reactive (globe mode): band levels of the synthesized
+// loop (see audio_bands). u_audio_on = 0 everywhere else, and every
+// term below is multiplied by it, so the legacy path is unchanged.
+uniform mediump float u_bass;
+uniform mediump float u_mid;
+uniform mediump float u_treble;
+uniform mediump float u_audio_on;
 void main() {
     float c = cos(u_angle);
     float s = sin(u_angle);
     vec3 p = position;
+    float ph = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453);
+    // bass pushes points radially outward (the globe "breathes" on the
+    // kick); mid adds a gentle vertical swell. Per-point phase keeps it
+    // from looking like a uniform scale.
+    float r = length(p);
+    if (r > 0.001) {
+        p += (p / r) * (u_audio_on * u_bass * 0.45 * (0.35 + 0.65 * ph));
+    }
+    p.y += u_audio_on * u_mid * 0.18 * sin(ph * 40.0);
     p.xz = mat2(c, -s, s, c) * p.xz;
     gl_Position = Projection * Model * vec4(p, 1.0);
     // macroquad passes color0 as bytes 0..255 (VertexFormat::Byte4) --
@@ -45,11 +61,15 @@ varying lowp vec4 color;
 varying lowp float phase;
 uniform sampler2D Texture;
 uniform float u_time;
+// Day 11: treble brightens + speeds the twinkle (audio_on-gated).
+uniform mediump float u_treble;
+uniform mediump float u_audio_on;
 void main() {
     float d = length(uv - vec2(0.5));
     float a = smoothstep(0.5, 0.04, d);
-    float twinkle = 0.72 + 0.28 * sin(u_time * (1.0 + phase * 2.5) + phase * 40.0);
-    gl_FragColor = vec4(color.rgb, color.a * a * twinkle);
+    float twinkle = 0.72 + 0.28 * sin(u_time * (1.0 + u_audio_on * u_treble * 2.0 + phase * 2.5) + phase * 40.0);
+    float boost = 1.0 + u_audio_on * u_treble * 0.35;
+    gl_FragColor = vec4(color.rgb * boost, color.a * a * twinkle);
 }
 "#;
 
@@ -883,6 +903,70 @@ fn gltf_self_test() {
         pts.len(),
         mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]
     );
+}
+
+// ---- Day 11 globe audio-reactive: synthesized band levels ----
+// A deterministic 8-second, 120 BPM loop analysed into bass/mid/treble
+// levels in [0, 1] — a pure function of time, so the native self-test
+// can pin its behaviour exactly and screenshots can pin a beat phase
+// (NEBULA_TEST_AUDIO_T). The patterns mimic a dance loop: kick on every
+// beat (0.5 s), a 16-step bassline amplitude pattern, a snare-like mid
+// transient on odd beats, off-beat hats in the treble, and a slow pad
+// swell in the mid over the whole loop. No audio is played by the app
+// itself; a future page-side WebAudio analyser can feed the same three
+// bands through the same uniforms.
+fn audio_bands(t: f32) -> (f32, f32, f32) {
+    let t = t.rem_euclid(8.0);
+    let beat = (t / 0.5).floor();
+    let frac = (t / 0.5).fract();
+    let kick = (-6.0 * frac).exp();
+    const BASSLINE: [f32; 16] = [
+        1.0, 0.55, 0.8, 0.55, 0.9, 0.55, 0.75, 0.6, 1.0, 0.55, 0.85, 0.55, 0.7, 0.6, 0.9, 0.65,
+    ];
+    let step = (beat as usize) % 16;
+    let bass = (0.25 + 0.75 * kick) * BASSLINE[step];
+    let snare = if (beat as i32) % 2 == 1 { (-10.0 * frac).exp() } else { 0.0 };
+    let pad = 0.45 + 0.30 * (std::f32::consts::TAU * t / 8.0).sin();
+    let mid = pad * 0.6 + snare * 0.55;
+    let hat_frac = (frac + 0.5).fract();
+    let hat = (-14.0 * hat_frac).exp();
+    let sparkle = 0.5 + 0.5 * (std::f32::consts::TAU * t * 2.0 + step as f32).sin();
+    let treble = hat * 0.75 + sparkle * 0.25 * kick;
+    (
+        bass.clamp(0.0, 1.0),
+        mid.clamp(0.0, 1.0),
+        treble.clamp(0.0, 1.0),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn audio_self_test() {
+    let (mut sum_bass, mut max_bass, mut max_treb) = (0.0f32, 0.0f32, 0.0f32);
+    let mut n = 0usize;
+    let mut t = 0.0f32;
+    while t < 8.0 {
+        let (b, m, tr) = audio_bands(t);
+        assert!((0.0..=1.0).contains(&b) && (0.0..=1.0).contains(&m) && (0.0..=1.0).contains(&tr));
+        sum_bass += b;
+        max_bass = max_bass.max(b);
+        max_treb = max_treb.max(tr);
+        n += 1;
+        t += 0.01;
+    }
+    let mean_bass = sum_bass / n as f32;
+    // kick decay: just after a beat the bass must dwarf the tail
+    assert!(audio_bands(0.02).0 > audio_bands(0.45).0 + 0.3, "kick decay");
+    assert!(mean_bass > 0.15, "mean bass {mean_bass}");
+    assert!(max_treb > 0.5, "treble peak {max_treb}");
+    // the loop is exactly periodic with 8 s
+    for probe in [0.13f32, 1.77, 3.99, 7.5] {
+        let a = audio_bands(probe);
+        let b = audio_bands(probe + 8.0);
+        // f32 tolerance: rem_euclid + sin of large arguments is not
+        // bit-exact across the loop boundary, but must agree to ~1e-3
+        assert!((a.0 - b.0).abs() < 2e-3 && (a.1 - b.1).abs() < 2e-3 && (a.2 - b.2).abs() < 2e-3);
+    }
+    println!("AUDIO TEST PASS bass_mean={mean_bass:.3} bass_peak={max_bass:.3} treb_peak={max_treb:.3}");
 }
 
 // ---- Day 10 globe: native self-test over the shipped globe.bin ----
@@ -1726,6 +1810,7 @@ async fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::var("NEBULA_TOUCH_TEST").is_ok() {
         touch_self_test();
+        audio_self_test();
         hero_self_test();
         shape_self_test();
         playground_self_test();
@@ -1762,6 +1847,10 @@ async fn main() {
             uniforms: vec![
                 UniformDesc::new("u_angle", UniformType::Float1),
                 UniformDesc::new("u_time", UniformType::Float1),
+                UniformDesc::new("u_bass", UniformType::Float1),
+                UniformDesc::new("u_mid", UniformType::Float1),
+                UniformDesc::new("u_treble", UniformType::Float1),
+                UniformDesc::new("u_audio_on", UniformType::Float1),
             ],
             pipeline_params: PipelineParams {
                 color_blend: Some(BlendState::new(
@@ -1957,6 +2046,24 @@ async fn main() {
     if globe_mode {
         t_dist = 21.0;
     }
+    // Day 11: audio-reactive is ON by default in globe mode only and
+    // toggled with A. NEBULA_TEST_AUDIO_T pins the band time and
+    // NEBULA_TEST_AUDIO_OFF=1 forces it off (native screenshot hooks).
+    let mut audio_on = globe_mode;
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("NEBULA_TEST_AUDIO_OFF").is_ok() {
+        audio_on = false;
+    }
+    let audio_t_pin: Option<f32> = {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::env::var("NEBULA_TEST_AUDIO_T").ok().and_then(|s| s.parse().ok())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+    };
     #[cfg(not(target_arch = "wasm32"))]
     if let Ok(s) = std::env::var("NEBULA_TEST_PRESET") {
         if let Some(p) = s.parse::<u8>().ok().and_then(hero_preset) {
@@ -2078,6 +2185,10 @@ async fn main() {
         }
         if is_key_pressed(KeyCode::H) {
             show_debug = !show_debug;
+        }
+        // Day 11: A toggles the globe's audio-reactive pulse
+        if globe_mode && is_key_pressed(KeyCode::A) {
+            audio_on = !audio_on;
         }
         // Day 5 shape-morph: M cycles spiral -> sphere -> ring -> cube
         // (procedural mode only; data modes keep their real layouts)
@@ -2285,6 +2396,13 @@ async fn main() {
             clear_background(BLACK);
             point_material.set_uniform("u_angle", angle);
             point_material.set_uniform("u_time", now as f32);
+            // Day 11: feed the synthesized band levels (globe only)
+            let (ab, am, at) = audio_bands(audio_t_pin.unwrap_or(now as f32));
+            let aon = if audio_on && globe_mode { 1.0f32 } else { 0.0 };
+            point_material.set_uniform("u_bass", if aon > 0.0 { ab } else { 0.0 });
+            point_material.set_uniform("u_mid", if aon > 0.0 { am } else { 0.0 });
+            point_material.set_uniform("u_treble", if aon > 0.0 { at } else { 0.0 });
+            point_material.set_uniform("u_audio_on", aon);
             gl_use_material(&point_material);
             for chunk in chunks.iter().take(active_chunks) {
                 draw_mesh(chunk);
@@ -2422,6 +2540,25 @@ async fn main() {
                     16.0 * ui,
                     Color::new(0.55, 0.62, 0.9, 0.9),
                 );
+                // Day 11: band levels + meters for the audio-reactive pulse
+                let (ab, am, at) = audio_bands(audio_t_pin.unwrap_or(now as f32));
+                draw_text(
+                    &format!(
+                        "audio-reactive {} · synth loop 120 BPM · bass {:.2} mid {:.2} treb {:.2} · A toggle",
+                        if audio_on { "ON" } else { "OFF" },
+                        ab, am, at
+                    ),
+                    18.0 * ui,
+                    142.0 * ui,
+                    16.0 * ui,
+                    Color::new(0.55, 0.62, 0.9, 0.9),
+                );
+                if audio_on {
+                    let bw = 130.0 * ui;
+                    draw_rectangle(18.0 * ui, 150.0 * ui, bw * ab, 5.0 * ui, Color::new(0.45, 0.65, 1.0, 0.9));
+                    draw_rectangle(18.0 * ui, 158.0 * ui, bw * am, 5.0 * ui, Color::new(0.65, 0.55, 1.0, 0.9));
+                    draw_rectangle(18.0 * ui, 166.0 * ui, bw * at, 5.0 * ui, Color::new(1.0, 0.45, 0.85, 0.9));
+                }
             }
             if live_movies {
                 let min_rating = bridge::stat(bridge::STAT_MIN_RATING);
