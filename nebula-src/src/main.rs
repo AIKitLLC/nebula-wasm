@@ -885,6 +885,35 @@ fn gltf_self_test() {
     );
 }
 
+// ---- Day 10 globe: native self-test over the shipped globe.bin ----
+// Land points (size 0.055..0.095, alpha 0.9) sit on R=7.5 +/- 0.03;
+// ocean shell points (size 0.03, alpha 0.16) on R=7.42 exactly.
+// The generator's sampling stats (land fraction, per-region counts)
+// are verified in Node (see ../globe/gen_globe.mjs + globe-meta.json);
+// this test pins the shipped file's geometry to that contract.
+#[cfg(not(target_arch = "wasm32"))]
+fn globe_self_test() {
+    let path = std::env::var("NEBULA_GLOBE_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("globe.bin readable");
+    let pts = parse_points_bin(&bytes).expect("globe.bin parses");
+    assert_eq!(pts.len(), 20_000, "globe point count");
+    let (mut land, mut ocean) = (0usize, 0usize);
+    for p in &pts {
+        let r = p.center.length();
+        if p.size > 0.04 {
+            land += 1;
+            assert!((7.44..=7.56).contains(&r), "land radius {r}");
+            assert!((p.color.a - 0.9).abs() < 1e-6, "land alpha");
+        } else {
+            ocean += 1;
+            assert!((7.41..=7.43).contains(&r), "ocean radius {r}");
+        }
+    }
+    assert_eq!(land, 16_000, "land points");
+    assert_eq!(ocean, 4_000, "ocean points");
+    println!("GLOBE TEST PASS land={land} ocean={ocean} total={}", pts.len());
+}
+
 fn build_chunks(points: &[GalaxyPoint]) -> Vec<Mesh> {
     points
         .chunks(CHUNK_POINTS)
@@ -1704,6 +1733,9 @@ async fn main() {
         if std::env::var("NEBULA_GLTF_FILE").is_ok() {
             gltf_self_test();
         }
+        if std::env::var("NEBULA_GLOBE_FILE").is_ok() {
+            globe_self_test();
+        }
     }
 
     // LIVE player mode: the hosting page registered the rulite bridge
@@ -1787,6 +1819,7 @@ async fn main() {
     // the bridge is absent or returns nothing.
     let mut live_movies = bridge::mode() == 2;
     let mut gltf_mode = false;
+    let mut globe_mode = false;
     let (points, data_mode) = if live_movies {
         match bridge_build_points(-1) {
             Some(pts) => (pts, true),
@@ -1796,10 +1829,19 @@ async fn main() {
             }
         }
     } else {
-        // Day 8 glTF mode first: a model.glb next to the page renders
-        // as a surface-sampled point cloud; then the points.bin data
-        // mode (NEBULA x Movies); else procedural.
-        match macroquad::file::load_file("model.glb").await {
+        // Day 10 globe mode first: a globe.bin next to the page (same
+        // record format as points.bin, sampled from real Natural Earth
+        // landmass — see ../globe/gen_globe.mjs) renders as the Earth;
+        // then Day 8 glTF; then the points.bin data mode; else procedural.
+        match macroquad::file::load_file("globe.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    globe_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("model.glb").await {
             Ok(bytes) => match parse_glb_points(&bytes) {
                 Some(pts) => {
                     gltf_mode = true;
@@ -1813,6 +1855,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
         }
     };
@@ -1908,6 +1951,12 @@ async fn main() {
     // both current and target to a preset for screenshot checks.
     let (mut yaw, mut pitch, mut dist) = hero_intro_start();
     let (mut t_yaw, mut t_pitch, mut t_dist) = HERO_HOME;
+    // Day 10: the globe (R=7.5 sphere) needs a wider home than the
+    // galaxy disk — at dist 17 the visible half-height is ~7.0 and the
+    // poles crop. Pull the home target back to 21 in globe mode only.
+    if globe_mode {
+        t_dist = 21.0;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if let Ok(s) = std::env::var("NEBULA_TEST_PRESET") {
         if let Some(p) = s.parse::<u8>().ok().and_then(hero_preset) {
@@ -2298,6 +2347,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if globe_mode {
+                    "NEBULA x Globe"
                 } else if gltf_mode {
                     "NEBULA x glTF"
                 } else if data_mode {
@@ -2357,6 +2408,15 @@ async fn main() {
                         finish_name(finish_idx),
                         SIZE_STEPS[size_idx % SIZE_STEPS.len()]
                     ),
+                    18.0 * ui,
+                    120.0 * ui,
+                    16.0 * ui,
+                    Color::new(0.55, 0.62, 0.9, 0.9),
+                );
+            }
+            if globe_mode {
+                draw_text(
+                    "earth: Natural Earth land · 16000 land + 4000 ocean points",
                     18.0 * ui,
                     120.0 * ui,
                     16.0 * ui,
