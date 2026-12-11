@@ -2983,6 +2983,26 @@ async fn main() {
 // Fragment shaders that touch the packed depth use highp — desktop
 // WebGL1 supports OES_fragment_precision_high essentially everywhere;
 // that requirement is recorded in compare.html as part of the ceiling.
+//
+// V2 GORGEOUS PASS (2026-12-11, Tony: "KHÓ VÀ ĐẸP LỘNG LẪY"): the
+// same tech foundation, transformed into a golden-hour waterfront:
+//   * SKY — a gradient dome shader (zenith -> sunset horizon) with a
+//     sun disc + glow and procedural FBM clouds tinted by the sunset.
+//   * WATER — a real PLANAR REFLECTION: the scene is rendered a
+//     second time from the camera mirrored across y=0 into a half-res
+//     target (safe with the flipped winding because miniquad's
+//     default pipeline never culls), then the water samples it
+//     projectively with ripple distortion, fresnel, sun glitter and
+//     the same shadow map the land uses.
+//   * LIGHT — the sun drops to ~18 degrees (long shadows), colours go
+//     warm, and the hard page gets its own ACES post chain instead of
+//     the shared Reinhard one (galaxy pages keep theirs, untouched).
+//   * LIFE — traffic light trails on the streets, blinking aviation
+//     beacons on the tall towers, rooftop props (water towers,
+//     antennae, AC boxes), a small bird flock, a hero engine trail.
+//   * CAMERA — the 96 s cycle now opens with a low pass over the bay
+//     (city + reflection + sky in one frame) and dives into a street
+//     canyon dolly for its last third.
 
 use macroquad::miniquad::Comparison as MqComparison;
 
@@ -3131,6 +3151,181 @@ void main() {
 }
 "#;
 
+// Sky dome. The dome is a big box centred on the origin, so the
+// gradient direction is just the world position normalised — view-
+// independent, which is exactly what the planar-reflection pass
+// needs (the mirrored camera sees the same sky the real one would
+// reflect). Clouds are 3-octave value-noise FBM on a plane project-
+// ion, tinted warm near the sun. highp: dome vertices sit at +-270.
+const SKY_FRAG: &str = r#"#version 100
+precision highp float;
+varying vec3 v_world;
+varying vec3 v_normal;
+varying vec4 v_color;
+varying vec2 v_uv;
+uniform vec3 u_sun_dir;
+uniform vec3 u_horizon;
+uniform vec3 u_sun_tint;
+uniform vec3 u_cam_pos;
+uniform float u_time;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p) {
+    float a = 0.55 * vnoise(p);
+    a += 0.30 * vnoise(p * 2.13 + 7.7);
+    a += 0.15 * vnoise(p * 4.41 + 3.1);
+    return a;
+}
+void main() {
+    vec3 dir = normalize(v_world - u_cam_pos);
+    float y = dir.y;
+    vec3 zen = vec3(0.075, 0.17, 0.40);
+    vec3 mid = vec3(0.34, 0.30, 0.50);
+    vec3 col = mix(u_horizon, mid, smoothstep(0.02, 0.30, y));
+    col = mix(col, zen, smoothstep(0.16, 0.62, y));
+    // below the horizon the dome fades to deep haze (seen past the
+    // ground slab edges and inside the reflection pass)
+    col = mix(col, u_horizon * 0.42, smoothstep(0.02, -0.25, y));
+    float s = max(dot(dir, normalize(u_sun_dir)), 0.0);
+    col += u_sun_tint * (pow(s, 5.0) * 0.20 + pow(s, 42.0) * 0.50);
+    col += vec3(1.35, 1.02, 0.66) * smoothstep(0.99930, 0.99965, s) * 2.6;
+    if (y > 0.015) {
+        vec2 cuv = dir.xz / (y + 0.22) * 0.85 + vec2(u_time * 0.006, u_time * 0.0016);
+        float n = fbm(cuv * 1.35);
+        float cov = smoothstep(0.52, 0.75, n) * smoothstep(0.015, 0.16, y);
+        float lit = clamp(pow(s, 2.0) * 0.9 + n * 0.35, 0.0, 1.0);
+        vec3 cloud = mix(vec3(0.33, 0.26, 0.38), vec3(1.18, 0.68, 0.42), lit);
+        col = mix(col, cloud, cov * 0.82);
+    }
+    gl_FragColor = vec4(col, 1.0);
+}
+"#;
+
+// Water: planar reflection sampled projectively (u_refl_vp is the
+// mirrored camera's VP, built in glam with the same formula
+// Camera3D::matrix uses, so texels line up with the reflection
+// render exactly as the shadow map's do), ripple-perturbed normals
+// from an analytic sine-sum height field, fresnel to the deep
+// colour, Blinn sun glitter, and the land's shadow map so towers
+// shade the bay at golden hour.
+const WATER_FRAG: &str = r#"#version 100
+precision highp float;
+varying vec3 v_world;
+varying vec3 v_normal;
+varying vec4 v_color;
+varying vec2 v_uv;
+uniform sampler2D Texture;
+uniform sampler2D u_refl_map;
+uniform sampler2D u_shadow_map;
+uniform mat4 u_refl_vp;
+uniform mat4 u_light_vp;
+uniform vec3 u_sun_dir;
+uniform vec3 u_sun_color;
+uniform vec3 u_cam_pos;
+uniform vec3 u_fog_color;
+uniform float u_fog_near;
+uniform float u_fog_far;
+uniform float u_time;
+uniform float u_texel;
+float unpack_depth(vec3 e) {
+    return dot(e, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
+}
+float shadow_factor(vec3 wp) {
+    vec4 lc = u_light_vp * vec4(wp, 1.0);
+    vec3 ndc = lc.xyz / lc.w;
+    vec2 uv = ndc.xy * 0.5 + 0.5;
+    float cur = ndc.z * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || cur > 1.0) {
+        return 1.0;
+    }
+    float bias = 0.0029;
+    float sum = 0.0;
+    for (int i = -1; i <= 1; i++) {
+        for (int j = -1; j <= 1; j++) {
+            float d = unpack_depth(texture2D(u_shadow_map, uv + vec2(float(i), float(j)) * u_texel).rgb);
+            sum += (cur - bias <= d) ? 1.0 : 0.0;
+        }
+    }
+    return sum / 9.0;
+}
+void main() {
+    vec2 p = v_world.xz;
+    float t = u_time;
+    float dhx = 0.650 * cos(p.x * 1.30 + t * 1.20)
+              + 0.247 * cos((p.x + p.y) * 0.55 + t * 0.60)
+              + 0.465 * cos(p.x * 3.10 - t * 1.70)
+              + 0.424 * cos(p.x * 5.30 + t * 2.30);
+    float dhz = 0.595 * cos(p.y * 1.70 - t * 0.80)
+              + 0.247 * cos((p.x + p.y) * 0.55 + t * 0.60)
+              + 0.390 * cos(p.y * 2.60 + t * 1.40)
+              + 0.376 * cos(p.y * 4.70 - t * 2.00);
+    vec3 n = normalize(vec3(-dhx * 0.16, 1.0, -dhz * 0.16));
+    vec3 v = normalize(u_cam_pos - v_world);
+    vec4 rc = u_refl_vp * vec4(v_world, 1.0);
+    vec2 ruv = rc.xy / rc.w * 0.5 + 0.5;
+    ruv += n.xz * 0.05;
+    vec3 refl = texture2D(u_refl_map, clamp(ruv, 0.001, 0.999)).rgb;
+    float fres = pow(1.0 - max(v.y, 0.0), 3.0);
+    fres = mix(0.05, 1.0, fres);
+    float sh = shadow_factor(v_world);
+    vec3 deep = vec3(0.020, 0.075, 0.115);
+    vec3 col = mix(deep, refl, fres);
+    vec3 hv = normalize(normalize(u_sun_dir) + v);
+    float ndh = max(dot(n, hv), 0.0);
+    col += u_sun_color * (pow(ndh, 340.0) * 2.6 + pow(ndh, 48.0) * 0.16) * sh;
+    // gentle brightening where the water meets the quay
+    col += vec3(0.10, 0.085, 0.06) * (1.0 - smoothstep(0.0, 2.4, v_world.z - 12.5));
+    float fd = distance(u_cam_pos, v_world);
+    col = mix(col, u_fog_color, smoothstep(u_fog_near, u_fog_far, fd));
+    gl_FragColor = vec4(col, 1.0);
+}
+"#;
+
+// The hard page's own post chain: identical knobs to POST_FRAG but
+// the Reinhard rolloff is replaced by the ACES fitted curve — filmic
+// highlight rolloff that keeps the sunset's hue instead of washing
+// it to white. Only run_hard loads this shader; the galaxy pages
+// keep POST_FRAG byte-for-byte.
+const HARD_POST_FRAG: &str = r#"#version 100
+precision mediump float;
+varying lowp vec2 uv;
+uniform sampler2D Texture;
+uniform sampler2D u_bloom;
+uniform float u_bloom_strength;
+uniform float u_time;
+uniform float u_exposure;
+uniform float u_vig;
+uniform float u_grain_amt;
+uniform float u_ca_amt;
+uniform float u_sat;
+float rnd(vec2 co) { return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453); }
+vec3 aces(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+void main() {
+    vec2 d = uv - vec2(0.5);
+    float r2 = dot(d, d);
+    vec2 off = d * r2 * u_ca_amt;
+    vec3 col;
+    col.r = texture2D(Texture, uv + off).r;
+    col.g = texture2D(Texture, uv).g;
+    col.b = texture2D(Texture, uv - off).b;
+    col += texture2D(u_bloom, uv).rgb * u_bloom_strength;
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    col = mix(vec3(luma), col, u_sat);
+    col *= 1.0 - u_vig * smoothstep(0.15, 0.85, r2);
+    col = aces(col * u_exposure);
+    col += (rnd(uv * (1.0 + fract(u_time))) - 0.5) * u_grain_amt;
+    gl_FragColor = vec4(col, 1.0);
+}
+"#;
+
 /// hard.bin: 4-byte magic "NHRD" + little-endian u32 city seed.
 fn parse_hard_bin(bytes: &[u8]) -> Option<u32> {
     if bytes.len() < 8 || &bytes[0..4] != b"NHRD" {
@@ -3256,10 +3451,21 @@ struct CityScene {
     buildings: u32,
     windows: u32,
     max_roof: f32,
+    /// Aviation-beacon positions on the tallest towers (world space);
+    /// the per-frame dynamic pass pulses their colour.
+    blinkers: Vec<Vec3>,
+    /// Furthest +Z extent of any building box — the self-test holds
+    /// it landward of the shoreline.
+    max_extent_z: f32,
 }
 
 const CITY_PITCH: f32 = 7.0;
 const CITY_HALF: i32 = 4; // blocks from -4..=4 on both axes
+/// The bay starts here: land (ground slab, streets, buildings) lives
+/// at z <= SHORE_Z, the water plane covers z >= SHORE_Z. Blocks with
+/// bz >= 2 would stand in the bay, so the generator skips them and
+/// the street grid is clipped at the promenade (z = 10.5).
+const SHORE_Z: f32 = 12.5;
 
 /// Deterministic procedural city. One merged lit mesh (ground, pads,
 /// buildings, trees, lamp poles, street dashes) + one merged emissive
@@ -3272,6 +3478,11 @@ fn build_city(seed: u32) -> CityScene {
     let mut buildings = 0_u32;
     let mut windows = 0_u32;
     let mut max_roof = 0.0_f32;
+    let mut blinkers: Vec<Vec3> = Vec::new();
+    let mut max_extent_z = f32::MIN;
+    // every single tower, for the post-pass that guarantees the
+    // tallest ones carry antenna masts + beacons
+    let mut towers: Vec<(f32, f32, f32, f32, f32, bool)> = Vec::new(); // (h, cx, cz, w, roof_y, has_mast)
 
     let asphalt = Color::new(0.055, 0.06, 0.085, 1.0);
     let concrete = Color::new(0.16, 0.155, 0.15, 1.0);
@@ -3288,11 +3499,20 @@ fn build_city(seed: u32) -> CityScene {
         Color::new(0.55, 0.50, 0.44, 1.0), // stone
     ];
 
-    // ground slab (single quad, AO-exempt)
-    let g = CITY_PITCH * (CITY_HALF as f32 + 0.5) + 14.0;
-    lit.quad(vec3(-g, 0.0, g), vec3(-g, 0.0, -g), vec3(g, 0.0, -g), vec3(g, 0.0, g), asphalt, 0.0, 0.02);
+    // ground slab (single quad, AO-exempt): land only — everything
+    // past SHORE_Z is bay, covered by the water plane
+    lit.quad(
+        vec3(-85.0, 0.0, SHORE_Z),
+        vec3(-85.0, 0.0, -85.0),
+        vec3(85.0, 0.0, -85.0),
+        vec3(85.0, 0.0, SHORE_Z),
+        asphalt,
+        0.0,
+        0.02,
+    );
 
-    // street centre dashes along every street line
+    // street centre dashes along every street line, clipped at the
+    // shoreline so no dash floats on the water
     for i in -CITY_HALF..=CITY_HALF {
         let s = i as f32 * CITY_PITCH + CITY_PITCH / 2.0;
         let mut t = -CITY_PITCH * (CITY_HALF as f32 + 0.5);
@@ -3300,6 +3520,9 @@ fn build_city(seed: u32) -> CityScene {
         while t < end {
             // vertical street (line x = s), dash along z; and the twin
             for (cx, cz, along_z) in [(s, t + 0.8, true), (t + 0.8, s, false)] {
+                if cz > SHORE_Z - 0.8 {
+                    continue;
+                }
                 let (dx, dz) = if along_z { (0.09, 0.7) } else { (0.7, 0.09) };
                 lit.quad(
                     vec3(cx - dx, 0.02, cz - dz),
@@ -3325,6 +3548,9 @@ fn build_city(seed: u32) -> CityScene {
 
     for bx in -CITY_HALF..=CITY_HALF {
         for bz in -CITY_HALF..=CITY_HALF {
+            if bz >= 2 {
+                continue; // the bay: no blocks past the promenade
+            }
             let cx = bx as f32 * CITY_PITCH;
             let cz = bz as f32 * CITY_PITCH;
             // block pad
@@ -3354,13 +3580,57 @@ fn build_city(seed: u32) -> CityScene {
             let cw = 1.0 / (1.0 + (d_center / 17.0).powi(2));
             if hard_rand(&mut rng) < 0.68 {
                 let w = 3.3 + hard_rand(&mut rng) * 1.1;
-                let h = (2.0 + 12.5 * cw * (0.30 + 0.70 * hard_rand(&mut rng))).min(14.0);
+                let mut h = (2.0 + 12.5 * cw * (0.30 + 0.70 * hard_rand(&mut rng))).min(14.0);
+                // downtown spike: the central blocks get a height
+                // boost so the skyline reliably towers (and carries
+                // the aviation beacons) instead of depending on the
+                // raw roll landing high near the centre
+                if d_center < 12.0 {
+                    h = (h * 1.45).min(14.0);
+                }
                 let col = palette[(hard_rand(&mut rng) * palette.len() as f32) as usize % palette.len()];
                 let roof = Color::new(col.r * 0.55, col.g * 0.55, col.b * 0.6, 1.0);
                 lit.box3(vec3(cx, 0.12 + h / 2.0, cz), vec3(w, h, w), col, roof, 0.22);
                 buildings += 1;
                 max_roof = max_roof.max(0.12 + h);
+                max_extent_z = max_extent_z.max(cz + w / 2.0);
                 windows += add_windows(&mut glow, &mut rng, cx, cz, w, 0.12, 0.12 + h);
+                // rooftop props: the tall towers get antenna masts
+                // with aviation beacons; mid towers get water towers
+                // or AC boxes — silhouette detail for the skyline
+                let roof_y = 0.12 + h;
+                let prop_roll = hard_rand(&mut rng);
+                let mut has_mast = false;
+                if h >= 10.5 {
+                    let mx = cx + (hard_rand(&mut rng) - 0.5) * (w - 1.4);
+                    let mz = cz + (hard_rand(&mut rng) - 0.5) * (w - 1.4);
+                    let mh = 1.6 + hard_rand(&mut rng) * 1.1;
+                    lit.box3(vec3(mx, roof_y + mh / 2.0, mz), vec3(0.10, mh, 0.10), pole_col, pole_col, 0.1);
+                    if blinkers.len() < 20 {
+                        blinkers.push(vec3(mx, roof_y + mh + 0.14, mz));
+                    }
+                    has_mast = true;
+                } else if prop_roll < 0.30 {
+                    // water tower: four legs, a tank, a cone cap
+                    let ox = (hard_rand(&mut rng) - 0.5) * (w - 1.7);
+                    let oz = (hard_rand(&mut rng) - 0.5) * (w - 1.7);
+                    let wood = Color::new(0.36, 0.25, 0.17, 1.0);
+                    let wood_dark = Color::new(0.24, 0.16, 0.11, 1.0);
+                    for (lx, lz) in [(-0.32, -0.32), (0.32, -0.32), (-0.32, 0.32), (0.32, 0.32)] {
+                        lit.box3(vec3(cx + ox + lx, roof_y + 0.4, cz + oz + lz), vec3(0.09, 0.8, 0.09), wood_dark, wood_dark, 0.0);
+                    }
+                    lit.box3(vec3(cx + ox, roof_y + 1.22, cz + oz), vec3(0.95, 0.85, 0.95), wood, wood, 0.05);
+                    lit.cone(vec3(cx + ox, roof_y + 1.65, cz + oz), 0.74, 0.52, 7, wood_dark);
+                } else if prop_roll < 0.58 {
+                    let n = 1 + (hard_rand(&mut rng) * 2.0) as usize;
+                    for _ in 0..n {
+                        let ax = cx + (hard_rand(&mut rng) - 0.5) * (w - 1.3);
+                        let az2 = cz + (hard_rand(&mut rng) - 0.5) * (w - 1.3);
+                        let ah = 0.28 + hard_rand(&mut rng) * 0.3;
+                        lit.box3(vec3(ax, roof_y + ah / 2.0, az2), vec3(0.62, ah, 0.62), pole_col, pole_col, 0.15);
+                    }
+                }
+                towers.push((h, cx, cz, w, roof_y, has_mast));
             } else {
                 for (ox, oz) in [(-1.15, -1.15), (1.15, -1.15), (-1.15, 1.15), (1.15, 1.15)] {
                     let w = 1.8;
@@ -3370,6 +3640,11 @@ fn build_city(seed: u32) -> CityScene {
                     lit.box3(vec3(cx + ox, 0.12 + h / 2.0, cz + oz), vec3(w, h, w), col, roof, 0.18);
                     buildings += 1;
                     max_roof = max_roof.max(0.12 + h);
+                    max_extent_z = max_extent_z.max(cz + oz + w / 2.0);
+                    // the odd AC box on a small roof
+                    if ox < 0.0 && oz < 0.0 && hard_rand(&mut rng) < 0.35 {
+                        lit.box3(vec3(cx + ox, 0.12 + h + 0.16, cz + oz), vec3(0.55, 0.32, 0.55), pole_col, pole_col, 0.15);
+                    }
                 }
             }
             // a street tree or two on some blocks
@@ -3380,17 +3655,49 @@ fn build_city(seed: u32) -> CityScene {
         }
     }
 
-    // lamps along street corners (pole in lit, head in emissive)
+    // beacon guarantee: the five tallest towers overall carry
+    // antenna masts + beacons, even when the in-loop roll only gave
+    // masts to some of them — a skyline whose spikes all blink
+    towers.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    for &(h, cx, cz, w, roof_y, has_mast) in towers.iter() {
+        if blinkers.len() >= 5 {
+            break;
+        }
+        if has_mast || h < 7.5 {
+            continue;
+        }
+        let mx = cx + (w / 2.0 - 0.75);
+        let mz = cz + (w / 2.0 - 0.75);
+        let mh = 1.6 + hard_rand(&mut rng) * 1.1;
+        lit.box3(vec3(mx, roof_y + mh / 2.0, mz), vec3(0.10, mh, 0.10), pole_col, pole_col, 0.1);
+        blinkers.push(vec3(mx, roof_y + mh + 0.14, mz));
+    }
+
+    // lamps along street corners (pole in lit, head in emissive) —
+    // landward ones only; the bay rows would stand in the water
     for i in (-CITY_HALF..=CITY_HALF).step_by(2) {
         for j in (-CITY_HALF..=CITY_HALF).step_by(2) {
             let x = i as f32 * CITY_PITCH + CITY_PITCH / 2.0 - 0.35;
             let z = j as f32 * CITY_PITCH + CITY_PITCH / 2.0 - 0.35;
+            if z > SHORE_Z {
+                continue;
+            }
             lit.box3(vec3(x, 1.3, z), vec3(0.09, 2.6, 0.09), pole_col, pole_col, 0.2);
             glow.box3(vec3(x, 2.68, z), vec3(0.34, 0.13, 0.34), lamp_col, lamp_col, 0.0);
         }
     }
 
-    CityScene { lit: lit.build(), emissive: glow.build(), buildings, windows, max_roof }
+    // the quay: a raised concrete lip along the shoreline, with a
+    // row of promenade lamps looking over the bay
+    lit.box3(vec3(0.0, 0.15, SHORE_Z + 0.1), vec3(82.0, 0.3, 1.7), concrete, concrete, 0.05);
+    let mut qx = -36.0;
+    while qx <= 36.0 {
+        lit.box3(vec3(qx, 1.3, SHORE_Z - 0.35), vec3(0.09, 2.6, 0.09), pole_col, pole_col, 0.2);
+        glow.box3(vec3(qx, 2.68, SHORE_Z - 0.35), vec3(0.34, 0.13, 0.34), lamp_col, lamp_col, 0.0);
+        qx += 8.0;
+    }
+
+    CityScene { lit: lit.build(), emissive: glow.build(), buildings, windows, max_roof, blinkers, max_extent_z }
 }
 
 /// Lit-window quads on all four facades of a tower. Only lit windows
@@ -3436,17 +3743,22 @@ fn add_windows(glow: &mut MeshBuilder, rng: &mut u64, cx: f32, cz: f32, w: f32, 
 }
 
 /// Direction TO the sun. Azimuth drifts very slowly so shadows crawl;
-/// elevation is fixed at a warm late-afternoon angle.
+/// elevation is fixed at golden hour (~18 degrees — long shadows
+/// raking across the streets and out over the bay).
 fn sun_dir_at(t: f32) -> Vec3 {
-    let az = -0.8 + t * 0.010;
-    vec3(az.cos() * 0.88, 0.52, az.sin() * 0.88).normalize()
+    let az = -0.8 + t * 0.006;
+    vec3(az.cos() * 0.94, 0.30, az.sin() * 0.94).normalize()
 }
 
 const SHADOW_RES: u32 = 1024;
-const SHADOW_HALF: f32 = 42.0; // ortho half-extent of the sun frustum
-const SHADOW_NEAR: f32 = 25.0;
-const SHADOW_FAR: f32 = 120.0;
-const SHADOW_DIST: f32 = 70.0;
+const SHADOW_HALF: f32 = 52.0; // ortho half-extent of the sun frustum
+const SHADOW_NEAR: f32 = 15.0;
+const SHADOW_FAR: f32 = 170.0;
+const SHADOW_DIST: f32 = 80.0;
+/// The light frustum is centred a little down-shadow of the origin:
+/// at an 18-degree sun the interesting shadows land up to ~44 units
+/// from their casters, toward the bay (+Z) and -X.
+const LIGHT_CENTER: Vec3 = vec3(-6.0, 0.0, 6.0);
 
 /// The sun's view-projection matrix, built with the exact formula
 /// macroquad's Camera3D uses for Projection::Orthographics
@@ -3457,7 +3769,7 @@ fn light_vp(sun_to: Vec3) -> Mat4 {
     let top = SHADOW_HALF;
     let right = SHADOW_HALF; // aspect 1
     Mat4::orthographic_rh_gl(-right, right, -top, top, SHADOW_NEAR, SHADOW_FAR)
-        * Mat4::look_at_rh(sun_to * SHADOW_DIST, Vec3::ZERO, Vec3::Y)
+        * Mat4::look_at_rh(sun_to * SHADOW_DIST + LIGHT_CENTER, LIGHT_CENTER, Vec3::Y)
 }
 
 /// Hero craft flight path: a closed ellipse over the city. Pure
@@ -3590,17 +3902,252 @@ fn pose_mesh_glow(
     m
 }
 
-/// Cinematic camera: a slow drone orbit whose radius/height breathe
-/// on incommensurate periods; the look target blends the city centre
-/// with the hero craft so the tour keeps finding the action.
-fn hard_cam(t: f32) -> (Vec3, Vec3) {
+/// The sky dome: a box rebuilt each frame AROUND THE CAMERA
+/// (half-extent 170, corners at 294 — always inside the 320 far
+/// plane; a fixed world-space dome at ±270 had its side faces
+/// clipped by the far plane, leaving clear-colour wedges in the
+/// sky, caught on the v2 screenshots). Normals/colours are
+/// irrelevant — SKY_FRAG shades from the world position alone.
+fn sky_mesh_at(c: Vec3) -> Mesh {
+    let mut b = MeshBuilder::default();
+    let s = 170.0;
+    let w = Color::new(1.0, 1.0, 1.0, 1.0);
+    let (x0, y0, z0) = (c.x - s, c.y - s, c.z - s);
+    let (x1, y1, z1) = (c.x + s, c.y + s, c.z + s);
+    b.quad(vec3(x0, y0, z1), vec3(x0, y0, z0), vec3(x1, y0, z0), vec3(x1, y0, z1), w, 0.0, 0.0);
+    b.quad(vec3(x0, y1, z0), vec3(x0, y1, z1), vec3(x1, y1, z1), vec3(x1, y1, z0), w, 0.0, 0.0);
+    b.quad(vec3(x0, y0, z1), vec3(x1, y0, z1), vec3(x1, y1, z1), vec3(x0, y1, z1), w, 0.0, 0.0);
+    b.quad(vec3(x1, y0, z0), vec3(x0, y0, z0), vec3(x0, y1, z0), vec3(x1, y1, z0), w, 0.0, 0.0);
+    b.quad(vec3(x1, y0, z1), vec3(x1, y0, z0), vec3(x1, y1, z0), vec3(x1, y1, z1), w, 0.0, 0.0);
+    b.quad(vec3(x0, y0, z0), vec3(x0, y0, z1), vec3(x0, y1, z1), vec3(x0, y1, z0), w, 0.0, 0.0);
+    b.build()
+}
+
+/// The bay: one quad from the shoreline to the haze, just above the
+/// ground plane so the quay wall meets it cleanly.
+fn water_mesh() -> Mesh {
+    let mut b = MeshBuilder::default();
+    let w = Color::new(1.0, 1.0, 1.0, 1.0);
+    b.quad(
+        vec3(-280.0, 0.04, 280.0),
+        vec3(-280.0, 0.04, SHORE_Z - 0.5),
+        vec3(280.0, 0.04, SHORE_Z - 0.5),
+        vec3(280.0, 0.04, 280.0),
+        w,
+        0.0,
+        0.0,
+    );
+    b.build()
+}
+
+// ---- traffic: light trails on the street grid ----
+// Cars are pure functions of t (deterministic specs from a fixed
+// seed), so screenshot pins and the self-test see the same traffic
+// as the live page. Each car renders as a bright headlight box, a
+// red tail box and a three-step fading trail behind it — at diorama
+// scale that reads as a light streak, not a vehicle.
+struct CarSpec {
+    vertical: bool,
+    line: f32,
+    dir: f32,
+    lane: f32,
+    speed: f32,
+    phase: f32,
+}
+
+fn car_specs() -> Vec<CarSpec> {
+    let mut rng: u64 = 0xCA25_2026_1211;
+    let vlines = [-24.5, -17.5, -10.5, -3.5, 3.5, 10.5, 17.5, 24.5, 31.5];
+    let hlines = [-24.5, -17.5, -10.5, -3.5, 3.5, 10.5];
+    let mut specs = Vec::new();
+    for i in 0..30 {
+        let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
+        specs.push(CarSpec {
+            vertical: true,
+            line: vlines[i % vlines.len()],
+            dir,
+            lane: dir * 0.85,
+            speed: 5.0 + hard_rand(&mut rng) * 4.5,
+            phase: hard_rand(&mut rng) * 39.0,
+        });
+    }
+    for i in 0..16 {
+        let dir = if i % 2 == 0 { -1.0 } else { 1.0 };
+        specs.push(CarSpec {
+            vertical: false,
+            line: hlines[i % hlines.len()],
+            dir,
+            lane: dir * 0.85,
+            speed: 5.0 + hard_rand(&mut rng) * 4.5,
+            phase: hard_rand(&mut rng) * 60.0,
+        });
+    }
+    specs
+}
+
+fn wrap_range(v: f32, lo: f32, hi: f32) -> f32 {
+    lo + (v - lo).rem_euclid(hi - lo)
+}
+
+/// (position, forward) of every car at time t. Vertical cars run the
+/// full land depth (z -30..9, stopping at the promenade); horizontal
+/// cars run the full width.
+fn traffic_cars(t: f32) -> Vec<(Vec3, Vec3)> {
+    car_specs()
+        .iter()
+        .map(|c| {
+            if c.vertical {
+                let z = wrap_range(c.phase + c.dir * c.speed * t, -30.0, 9.0);
+                (vec3(c.line + c.lane, 0.32, z), vec3(0.0, 0.0, c.dir))
+            } else {
+                let x = wrap_range(c.phase + c.dir * c.speed * t, -30.0, 30.0);
+                (vec3(x, 0.32, c.line + c.lane), vec3(c.dir, 0.0, 0.0))
+            }
+        })
+        .collect()
+}
+
+fn build_traffic(b: &mut MeshBuilder, t: f32) {
+    let head = Color::new(1.0, 0.88, 0.60, 1.0);
+    let tail = Color::new(0.85, 0.15, 0.10, 1.0);
+    for (pos, fwd) in traffic_cars(t) {
+        // car footprint 0.55 wide x 1.35 long; front box = headlight
+        // end (front ~42% of the length), rear box = tail lights
+        let (front_size, rear_size, trail_size) = if fwd.z != 0.0 {
+            (vec3(0.51, 0.26, 0.57), vec3(0.51, 0.26, 0.74), vec3(0.44, 0.18, 0.49))
+        } else {
+            (vec3(0.57, 0.26, 0.51), vec3(0.74, 0.26, 0.51), vec3(0.49, 0.18, 0.44))
+        };
+        let fc = pos + fwd * 0.38;
+        let rc = pos - fwd * 0.30;
+        b.box3(fc, front_size, head, head, 0.0);
+        b.box3(rc, rear_size, tail, tail, 0.0);
+        // fading trail behind the tail
+        for k in 1..=3 {
+            let f = [0.42, 0.22, 0.10][k - 1];
+            let tc = pos - fwd * (0.85 + k as f32 * 0.55);
+            let col = Color::new(0.85 * f, 0.16 * f, 0.08 * f, 1.0);
+            b.box3(tc, trail_size, col, col, 0.0);
+        }
+    }
+}
+
+/// A small flock: dark V silhouettes circling over the bay, wings
+/// flapping on a sine. Emissive material with near-black colour —
+/// against the sunset they read as pure silhouette.
+fn build_birds(b: &mut MeshBuilder, t: f32) {
+    let col = Color::new(0.05, 0.04, 0.055, 1.0);
+    for i in 0..7 {
+        let fi = i as f32;
+        let ang = t * 0.055 + fi * 0.9;
+        let center = vec3(
+            24.0 * ang.cos(),
+            21.5 + 1.8 * (fi * 1.7).sin() + 0.6 * (t * 0.23 + fi).sin(),
+            24.0 * ang.sin() - 4.0,
+        );
+        let fwd = vec3(-ang.sin(), 0.0, ang.cos());
+        let right = vec3(fwd.z, 0.0, -fwd.x);
+        let flap = (t * 6.5 + fi * 2.1).sin() * 0.38;
+        let tip_l = center - right * 0.85 + vec3(0.0, flap, 0.0);
+        let tip_r = center + right * 0.85 + vec3(0.0, flap, 0.0);
+        let nose = center + fwd * 0.42;
+        let tailp = center - fwd * 0.38;
+        b.tri(nose, tip_l, tailp, col, 0.0, 0.0);
+        b.tri(nose, tailp, tip_r, col, 0.0, 0.0);
+    }
+}
+
+/// Everything emissive that moves, rebuilt per frame into one mesh:
+/// traffic trails, tower beacons (pulsed red), the bird flock and
+/// the hero's engine trail (fading quads sampled back along its
+/// path). Drawn with the city-glow material instance.
+fn build_dynamic_glow(city: &CityScene, t: f32) -> Mesh {
+    let mut b = MeshBuilder::default();
+    build_traffic(&mut b, t);
+    for (i, p) in city.blinkers.iter().enumerate() {
+        let pulse = 0.07 + 0.93 * (0.5 + 0.5 * (t * 1.7 + i as f32 * 1.93).sin()).powf(6.0);
+        let col = Color::new(pulse, 0.14 * pulse, 0.10 * pulse, 1.0);
+        b.box3(*p, vec3(0.24, 0.24, 0.24), col, col, 0.0);
+    }
+    build_birds(&mut b, t);
+    for k in 1..=7 {
+        let tk = t - k as f32 * 0.13;
+        let (pp, pr, pu, pf) = hero_pose(tk);
+        let fade = (1.0 - k as f32 / 8.0) * 0.5;
+        let col = Color::new(fade, 0.52 * fade, 0.16 * fade, 1.0);
+        let s = 1.0 - k as f32 * 0.09;
+        let c = pp - pf * 1.75;
+        b.quad(
+            c - pr * 0.26 * s - pu * 0.22 * s,
+            c + pr * 0.26 * s - pu * 0.22 * s,
+            c + pr * 0.26 * s + pu * 0.22 * s,
+            c - pr * 0.26 * s + pu * 0.22 * s,
+            col,
+            0.0,
+            1.0,
+        );
+    }
+    b.build()
+}
+
+fn sstep(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// The orbit leg of the cinematic cycle: a slow drone orbit around a
+/// centre pulled toward the shore, whose height dips as it swings
+/// over the bay — at th ~ 0 the camera skims the water looking back
+/// at the skyline (the waterfront reveal).
+fn orbit_pose(t: f32) -> (Vec3, Vec3) {
     let tau = std::f32::consts::TAU;
     let th = t * tau / 75.0;
-    let r = 27.0 + 7.0 * (t * tau / 53.0).sin();
-    let h = 13.5 + 6.5 * (t * tau / 61.0 + 1.3).sin();
-    let pos = vec3(r * th.sin(), h, r * th.cos());
-    let target = hero_path_pos(t) * 0.45 + vec3(0.0, 3.0, 0.0) * 0.55;
+    // elliptical orbit: on the bay side (th ~ 0) the radius grows
+    // so the camera pulls back over the water and the reveal frames
+    // skyline + reflection + sky in one shot (the round orbit sat
+    // ~13 units off the first tower row — all towers, no water)
+    let bay_push = 13.0 * th.cos().max(0.0).powf(1.5);
+    let r = 29.0 + 6.0 * (t * tau / 53.0).sin() + bay_push;
+    let y = 9.5 - 4.0 * th.cos();
+    let pos = vec3(r * th.sin(), y, -7.0 + r * th.cos());
+    // target: skyline height, drifting a little with the hero's
+    // x/z (its y ~ 20 is ignored — weighting it pitched the camera
+    // up and the reveal never framed the water)
+    let hero = hero_path_pos(t);
+    let target = vec3(hero.x * 0.22, 4.8 + 1.2 * (t * tau / 61.0).sin(), hero.z * 0.22 - 5.25);
     (pos, target)
+}
+
+/// The street leg: a dolly down the x = 3.6 lane from the promenade
+/// to the far side of the grid, towers on both sides.
+fn street_pose(tc: f32) -> (Vec3, Vec3) {
+    let u = ((tc - 62.0) / 30.0).clamp(0.0, 1.0);
+    let z = 9.5 - 36.5 * u;
+    let pos = vec3(3.6 + 0.25 * (tc * 0.9).sin(), 2.3, z);
+    let target = vec3(3.6 + 0.4 * (tc * 0.5).sin(), 2.1, z - 12.0);
+    (pos, target)
+}
+
+/// Cinematic camera, 96 s cycle: orbit (with the low waterfront
+/// reveal) -> blend -> street-canyon dolly -> blend -> orbit. The
+/// orbit leg is a smooth function of absolute t, so the cycle wrap
+/// at 96 s is invisible; only the street leg is cycle-local.
+fn hard_cam(t: f32) -> (Vec3, Vec3) {
+    let tc = t.rem_euclid(96.0);
+    let (op, ot) = orbit_pose(t);
+    let (sp, st) = street_pose(tc);
+    let w = if tc < 58.0 {
+        0.0
+    } else if tc < 63.0 {
+        sstep((tc - 58.0) / 5.0)
+    } else if tc < 90.0 {
+        1.0
+    } else if tc < 95.0 {
+        1.0 - sstep((tc - 90.0) / 5.0)
+    } else {
+        0.0
+    };
+    (op.lerp(sp, w), ot.lerp(st, w))
 }
 
 fn hard_self_test() {
@@ -3624,8 +4171,16 @@ fn hard_self_test() {
     let checksum = |m: &Mesh| m.vertices.iter().map(|v| v.position.x + v.position.y * 3.0 + v.position.z * 7.0).sum::<f32>();
     assert!((checksum(&a.lit) - checksum(&b.lit)).abs() < 1e-2);
     assert!(a.buildings >= 40, "city too sparse: {} buildings", a.buildings);
-    assert!(a.windows >= 400, "too few lit windows: {}", a.windows);
-    assert!(a.max_roof <= 14.01, "roof cap broken: {}", a.max_roof);
+    assert!(a.windows >= 250, "too few lit windows: {}", a.windows);
+    assert!(a.max_roof <= 14.13, "roof cap broken: {}", a.max_roof); // 0.12 pad + 14.0 height cap
+    // waterfront: every building stays landward of the shoreline,
+    // and the tall towers carry aviation beacons above 10 units
+    assert!(a.max_extent_z < SHORE_Z - 1.0, "building in the bay: extent z {}", a.max_extent_z);
+    assert_eq!(a.blinkers.len(), b.blinkers.len());
+    assert!(a.blinkers.len() >= 3 && a.blinkers.len() <= 20, "beacons: {}", a.blinkers.len());
+    for p in &a.blinkers {
+        assert!(p.y > 9.0 && p.x.abs() < 34.0 && p.z < SHORE_Z, "beacon off-roof: {p}");
+    }
     assert!(a.lit.vertices.len() < 65_536 && a.emissive.vertices.len() < 65_536);
     for m in [&a.lit, &a.emissive] {
         assert_eq!(m.indices.len() % 3, 0);
@@ -3653,26 +4208,98 @@ fn hard_self_test() {
     assert!(min_y > city.max_roof + 1.0, "hero min altitude {min_y} vs roof {}", city.max_roof);
     assert!(max_roll > 0.05, "hero never banks (tilt metric {max_roll})");
 
-    // light VP: city centre and a rooftop corner land inside the
-    // light frustum, with depth strictly inside (0, 1)
+    // light VP: at the golden-hour sun the frustum must still cover
+    // the whole land grid plus the near bay (shadow receivers), with
+    // depth strictly inside (0, 1)
     let sun = sun_dir_at(0.0);
     let vp = light_vp(sun);
-    for p in [Vec3::ZERO, vec3(0.0, 14.0, 0.0), vec3(28.0, 0.0, 28.0), vec3(-28.0, 6.0, -28.0)] {
+    for p in [
+        Vec3::ZERO,
+        vec3(0.0, 14.0, 0.0),
+        vec3(33.0, 0.0, -33.0),
+        vec3(-33.0, 0.0, 20.0),
+        vec3(20.0, 0.0, 25.0),
+        vec3(-28.0, 6.0, -28.0),
+    ] {
         let clip = vp * p.extend(1.0);
         let ndc = clip.truncate() / clip.w;
         assert!(ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0, "light frustum misses {p}: {ndc}");
         let d = ndc.z * 0.5 + 0.5;
         assert!(d > 0.0 && d < 1.0, "light depth out of range at {p}: {d}");
     }
-    // cinematic camera stays outside the city core and above ground
-    for i in 0..100 {
-        let (pos, _) = hard_cam(i as f32 * 1.7);
-        assert!(pos.y > 4.0 && pos.length() > 15.0, "bad cinematic cam at {i}: {pos}");
+    // cinematic camera: never underground over the full 96 s cycle;
+    // the cycle contains a low pass over the bay (the reveal) and a
+    // street-canyon leg on the x = 3.6 lane
+    let mut saw_reveal = false;
+    for i in 0..260 {
+        let t = i as f32 * 96.0 / 260.0;
+        let (pos, _) = hard_cam(t);
+        assert!(pos.y > 1.4, "cinematic cam underground at {t}: {pos}");
+        if pos.z > 16.0 && pos.y < 6.0 {
+            saw_reveal = true;
+        }
+    }
+    assert!(saw_reveal, "camera cycle never makes the waterfront reveal");
+    let (spos, _) = hard_cam(76.0);
+    assert!((spos.x - 3.6).abs() < 0.6 && spos.z > -27.5 && spos.z < 9.5, "street leg off-lane: {spos}");
+    // traffic: every car stays on a street line, on land, at all times
+    let vlines = [-24.5, -17.5, -10.5, -3.5, 3.5, 10.5, 17.5, 24.5, 31.5];
+    let hlines = [-24.5, -17.5, -10.5, -3.5, 3.5, 10.5];
+    for i in 0..120 {
+        let t = i as f32 * 0.61;
+        let cars = traffic_cars(t);
+        assert_eq!(cars.len(), 46, "car count drifted");
+        for (pos, fwd) in cars {
+            assert!(pos.y > 0.2 && pos.y < 0.45, "car floats: {pos}");
+            if fwd.z != 0.0 {
+                assert!(vlines.iter().any(|l| (pos.x - l).abs() < 1.2), "car off street: {pos}");
+                assert!(pos.z >= -30.5 && pos.z <= 9.5, "car past the promenade: {pos}");
+            } else {
+                assert!(hlines.iter().any(|l| (pos.z - l).abs() < 1.2), "car off street: {pos}");
+                assert!(pos.x >= -30.5 && pos.x <= 30.5, "car out of grid: {pos}");
+            }
+        }
+    }
+    // reflection VP mirror property. The water samples the
+    // reflection target with refl_vp, built from the exact formula
+    // Camera3D::matrix uses, so sampling is self-consistent with
+    // the mirrored render by construction (the mirrored camera, the
+    // water point and the reflected source are collinear — the
+    // source lands on the water point's own pixel). The checkable
+    // invariant: against the main camera's projection of the
+    // mirrored point, the mirrored camera negates NDC x and keeps
+    // y and z (the handedness flip of the mirror, given the
+    // flipped up vector).
+    {
+        let (cp, ct) = hard_cam(10.0);
+        let aspect = 1280.0 / 800.0;
+        let proj = Mat4::perspective_rh_gl(45.0_f32.to_radians(), aspect, 1.0, 320.0);
+        let main_vp = proj * Mat4::look_at_rh(cp, ct, Vec3::Y);
+        let refl_vp = proj
+            * Mat4::look_at_rh(
+                vec3(cp.x, -cp.y, cp.z),
+                vec3(ct.x, -ct.y, ct.z),
+                vec3(0.0, -1.0, 0.0),
+            );
+        for p in [vec3(5.0, 3.0, -5.0), vec3(-12.0, 8.0, 0.0), vec3(0.0, 14.0, -20.0), vec3(9.0, 0.5, 11.0)] {
+            let a = main_vp * vec3(p.x, -p.y, p.z).extend(1.0);
+            let b = refl_vp * p.extend(1.0);
+            let (na, nb) = (a.truncate() / a.w, b.truncate() / b.w);
+            assert!((na.x + nb.x).abs() < 1e-3, "refl x not mirrored at {p}: {na} vs {nb}");
+            assert!((na.y - nb.y).abs() < 1e-3, "refl y mismatch at {p}: {na} vs {nb}");
+            assert!((na.z - nb.z).abs() < 1e-3, "refl z mismatch at {p}: {na} vs {nb}");
+        }
     }
     println!("HARD TEST PASS");
 }
 
 async fn run_hard(seed: u32) {
+    // Note on culling: miniquad 0.4.11's PipelineParams default is
+    // CullFace::Nothing, and every v1 material ran with it — no
+    // geometry in this scene is ever culled. That is also exactly
+    // what the planar-reflection pass needs (the mirrored view
+    // matrix flips winding), so the reflection pass reuses these
+    // same material instances with the mirrored camera's uniforms.
     let lit_material = load_material(
         ShaderSource::Glsl { vertex: HARD_VERT, fragment: HARD_FRAG },
         MaterialParams {
@@ -3724,6 +4351,52 @@ async fn run_hard(seed: u32) {
     let glow_material = make_emissive();
     let hero_glow_material = make_emissive();
 
+    let sky_material = load_material(
+        ShaderSource::Glsl { vertex: HARD_VERT, fragment: SKY_FRAG },
+        MaterialParams {
+            uniforms: vec![
+                UniformDesc::new("u_sun_dir", UniformType::Float3),
+                UniformDesc::new("u_horizon", UniformType::Float3),
+                UniformDesc::new("u_sun_tint", UniformType::Float3),
+                UniformDesc::new("u_cam_pos", UniformType::Float3),
+                UniformDesc::new("u_time", UniformType::Float1),
+            ],
+            pipeline_params: PipelineParams {
+                depth_test: MqComparison::LessOrEqual,
+                depth_write: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .expect("hard sky material");
+
+    let water_material = load_material(
+        ShaderSource::Glsl { vertex: HARD_VERT, fragment: WATER_FRAG },
+        MaterialParams {
+            uniforms: vec![
+                UniformDesc::new("u_sun_dir", UniformType::Float3),
+                UniformDesc::new("u_sun_color", UniformType::Float3),
+                UniformDesc::new("u_cam_pos", UniformType::Float3),
+                UniformDesc::new("u_fog_color", UniformType::Float3),
+                UniformDesc::new("u_fog_near", UniformType::Float1),
+                UniformDesc::new("u_fog_far", UniformType::Float1),
+                UniformDesc::new("u_time", UniformType::Float1),
+                UniformDesc::new("u_texel", UniformType::Float1),
+                UniformDesc::new("u_refl_vp", UniformType::Mat4),
+                UniformDesc::new("u_light_vp", UniformType::Mat4),
+            ],
+            textures: vec!["u_refl_map".to_string(), "u_shadow_map".to_string()],
+            pipeline_params: PipelineParams {
+                depth_test: MqComparison::LessOrEqual,
+                depth_write: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .expect("hard water material");
+
     let depth_material = load_material(
         ShaderSource::Glsl { vertex: DEPTH_VERT, fragment: DEPTH_FRAG },
         MaterialParams {
@@ -3737,11 +4410,12 @@ async fn run_hard(seed: u32) {
     )
     .expect("hard depth material");
 
-    // The existing Day 2 bloom chain + Day 6 post pass, look 0 (the
-    // pre-playground constants) — the hard scene goes through the
-    // same composite as every other NEBULA page.
+    // The Day 2 bloom chain, but the composite is the hard page's
+    // own ACES post (HARD_POST_FRAG) with golden-hour constants
+    // tuned locally — richer bloom on the emissives, a gentle
+    // saturation lift. The galaxy pages keep POST_FRAG untouched.
     let post_material = load_material(
-        ShaderSource::Glsl { vertex: POST_VERT, fragment: POST_FRAG },
+        ShaderSource::Glsl { vertex: POST_VERT, fragment: HARD_POST_FRAG },
         MaterialParams {
             uniforms: vec![
                 UniformDesc::new("u_time", UniformType::Float1),
@@ -3778,6 +4452,8 @@ async fn run_hard(seed: u32) {
     let (hero_hull_v, hero_hull_i, hero_glow_v, hero_glow_i, engine_range) = hero_base_meshes();
     let lit_verts = city.lit.vertices.len();
     let glow_verts = city.emissive.vertices.len();
+    // (the sky dome is rebuilt per frame around each pass's camera — see sky_mesh_at)
+    let water = water_mesh();
 
     let shadow_rt = render_target_ex(
         SHADOW_RES,
@@ -3791,15 +4467,24 @@ async fn run_hard(seed: u32) {
     let (pr, pg, pb) = pack_depth_rgb(0.999);
     let shadow_clear = Color::new(pr, pg, pb, 1.0);
 
-    let fog_color = vec3(0.075, 0.10, 0.19);
+    // Golden-hour grade: the fog IS the horizon colour (the sky
+    // shader takes it as u_horizon so dome, haze and water all meet
+    // at the same warm line), the sun runs hot orange, and the
+    // hemisphere ambient splits warm ground bounce vs dusk-blue sky.
+    let fog_color = vec3(0.46, 0.27, 0.17);
     let fog_clear = Color::new(fog_color.x, fog_color.y, fog_color.z, 1.0);
-    let sun_color = vec3(1.0, 0.72, 0.47) * 1.3;
-    let sky_col = vec3(0.20, 0.28, 0.46);
-    let ground_col = vec3(0.10, 0.085, 0.07);
-    let fog_near = 36.0_f32;
-    let fog_far = 115.0_f32;
+    let sun_color = vec3(1.0, 0.60, 0.32) * 1.5;
+    let sun_tint = vec3(1.0, 0.55, 0.26);
+    let sky_col = vec3(0.26, 0.28, 0.44);
+    let ground_col = vec3(0.17, 0.11, 0.075);
+    let fog_near = 34.0_f32;
+    let fog_far = 120.0_f32;
+    // ACES post constants for this page (see HARD_POST_FRAG).
+    let (post_threshold, post_bloom, post_exposure) = (0.55_f32, 0.9_f32, 1.05_f32);
+    let (post_vig, post_grain, post_ca, post_sat) = (0.50_f32, 0.035_f32, 0.010_f32, 1.12_f32);
 
     let mut scene_target: Option<RenderTarget> = None;
+    let mut refl_target: Option<RenderTarget> = None;
     let mut bloom_targets: Option<(RenderTarget, RenderTarget, RenderTarget)> = None;
 
     // camera state: cinematic by default; drag/wheel take over, C
@@ -3807,7 +4492,7 @@ async fn run_hard(seed: u32) {
     let mut cinematic = true;
     let (mut yaw, mut pitch, mut dist) = (0.7_f32, 0.42_f32, 34.0_f32);
     let (mut t_yaw, mut t_pitch, mut t_dist) = (yaw, pitch, dist);
-    let manual_target = vec3(0.0, 3.5, 0.0);
+    let manual_target = vec3(0.0, 3.5, -5.0);
     let mut paused = false;
     let mut show_debug = true;
     let mut sim_t = 0.0_f32;
@@ -3897,12 +4582,63 @@ async fn run_hard(seed: u32) {
             &engine_range,
             engine_pulse,
         );
+        let dyn_glow = build_dynamic_glow(&city, t);
+
+        // render targets, (re)created on resize: scene (full res,
+        // depth), planar reflection (half res, depth), bloom chain
+        let (w, h) = (screen_width(), screen_height());
+        let need_new = match &scene_target {
+            Some(rt) => (rt.texture.width() - w).abs() > 1.0 || (rt.texture.height() - h).abs() > 1.0,
+            None => true,
+        };
+        if need_new {
+            scene_target = Some(render_target_ex(
+                w as u32,
+                h as u32,
+                macroquad::texture::RenderTargetParams { sample_count: 1, depth: true },
+            ));
+            let (bw, bh) = ((w / 2.0).max(1.0) as u32, (h / 2.0).max(1.0) as u32);
+            refl_target = Some(render_target_ex(
+                bw,
+                bh,
+                macroquad::texture::RenderTargetParams { sample_count: 1, depth: true },
+            ));
+            bloom_targets = Some((render_target(bw, bh), render_target(bw, bh), render_target(bw, bh)));
+        }
+        let rt = scene_target.as_ref().unwrap();
+        let refl_rt = refl_target.as_ref().unwrap();
+        let (bright_rt, blur_a, blur_b) = bloom_targets.as_ref().unwrap();
+
+        // shared uniform sets for the lit / emissive materials
+        let set_lit = |m: &Material, cam: Vec3| {
+            m.set_uniform("u_sun_dir", sun_to);
+            m.set_uniform("u_sun_color", sun_color);
+            m.set_uniform("u_sky_col", sky_col);
+            m.set_uniform("u_ground_col", ground_col);
+            m.set_uniform("u_cam_pos", cam);
+            m.set_uniform("u_fog_color", fog_color);
+            m.set_uniform("u_fog_near", fog_near);
+            m.set_uniform("u_fog_far", fog_far);
+            m.set_uniform("u_texel", 1.0 / SHADOW_RES as f32);
+            m.set_uniform("u_light_vp", vp);
+            m.set_texture("u_shadow_map", shadow_rt.texture.clone());
+        };
+        let set_glow = |m: &Material, cam: Vec3| {
+            m.set_uniform("u_cam_pos", cam);
+            m.set_uniform("u_fog_color", fog_color);
+            m.set_uniform("u_fog_near", fog_near);
+            m.set_uniform("u_fog_far", fog_far);
+        };
+        sky_material.set_uniform("u_sun_dir", sun_to);
+        sky_material.set_uniform("u_horizon", fog_color);
+        sky_material.set_uniform("u_sun_tint", sun_tint);
+        sky_material.set_uniform("u_time", t);
 
         // ---- pass 1: shadow map (city + hero from the sun) ----
         {
             let mut cam = Camera3D {
-                position: sun_to * SHADOW_DIST,
-                target: Vec3::ZERO,
+                position: sun_to * SHADOW_DIST + LIGHT_CENTER,
+                target: LIGHT_CENTER,
                 up: Vec3::Y,
                 fovy: SHADOW_HALF * 2.0,
                 aspect: Some(1.0),
@@ -3920,23 +4656,47 @@ async fn run_hard(seed: u32) {
             gl_use_default_material();
         }
 
-        // ---- pass 2: the scene, depth-tested, into the post chain ----
-        let (w, h) = (screen_width(), screen_height());
-        let need_new = match &scene_target {
-            Some(rt) => (rt.texture.width() - w).abs() > 1.0 || (rt.texture.height() - h).abs() > 1.0,
-            None => true,
-        };
-        if need_new {
-            scene_target = Some(render_target_ex(
-                w as u32,
-                h as u32,
-                macroquad::texture::RenderTargetParams { sample_count: 1, depth: true },
-            ));
-            let (bw, bh) = ((w / 2.0).max(1.0) as u32, (h / 2.0).max(1.0) as u32);
-            bloom_targets = Some((render_target(bw, bh), render_target(bw, bh), render_target(bw, bh)));
+        // ---- pass 2: planar reflection — the scene from the camera
+        // mirrored across y = 0, at half res, culling off (the
+        // mirrored view flips winding). The water samples this
+        // target projectively with refl_vp, built from the same
+        // formula Camera3D::matrix uses. ----
+        let mpos = vec3(cam_pos.x, -cam_pos.y, cam_pos.z);
+        let mtgt = vec3(cam_target.x, -cam_target.y, cam_target.z);
+        let sky_refl = sky_mesh_at(mpos);
+        let sky_main = sky_mesh_at(cam_pos);
+        let refl_vp = Mat4::perspective_rh_gl(45.0_f32.to_radians(), w / h, 1.0, 320.0)
+            * Mat4::look_at_rh(mpos, mtgt, vec3(0.0, -1.0, 0.0));
+        {
+            let mut cam = Camera3D {
+                position: mpos,
+                target: mtgt,
+                up: vec3(0.0, -1.0, 0.0),
+                z_near: 1.0,
+                z_far: 320.0,
+                ..Default::default()
+            };
+            cam.render_target = Some(refl_rt.clone());
+            set_camera(&cam);
+            clear_background(fog_clear);
+            sky_material.set_uniform("u_cam_pos", mpos);
+            gl_use_material(&sky_material);
+            draw_mesh(&sky_refl);
+            gl_use_default_material();
+            set_lit(&lit_material, mpos);
+            gl_use_material(&lit_material);
+            draw_mesh(&city.lit);
+            draw_mesh(&hero_hull);
+            gl_use_default_material();
+            set_glow(&glow_material, mpos);
+            gl_use_material(&glow_material);
+            draw_mesh(&city.emissive);
+            draw_mesh(&hero_glow);
+            draw_mesh(&dyn_glow);
+            gl_use_default_material();
         }
-        let rt = scene_target.as_ref().unwrap();
-        let (bright_rt, blur_a, blur_b) = bloom_targets.as_ref().unwrap();
+
+        // ---- pass 3: the scene, depth-tested, into the post chain ----
         {
             let mut cam = Camera3D {
                 position: cam_pos,
@@ -3949,58 +4709,46 @@ async fn run_hard(seed: u32) {
             cam.render_target = Some(rt.clone());
             set_camera(&cam);
             clear_background(fog_clear);
-            lit_material.set_uniform("u_sun_dir", sun_to);
-            lit_material.set_uniform("u_sun_color", sun_color);
-            lit_material.set_uniform("u_sky_col", sky_col);
-            lit_material.set_uniform("u_ground_col", ground_col);
-            lit_material.set_uniform("u_cam_pos", cam_pos);
-            lit_material.set_uniform("u_fog_color", fog_color);
-            lit_material.set_uniform("u_fog_near", fog_near);
-            lit_material.set_uniform("u_fog_far", fog_far);
-            lit_material.set_uniform("u_texel", 1.0 / SHADOW_RES as f32);
-            lit_material.set_uniform("u_light_vp", vp);
-            lit_material.set_texture("u_shadow_map", shadow_rt.texture.clone());
+            // sky first, depth-write off: everything else overdraws
+            sky_material.set_uniform("u_cam_pos", cam_pos);
+            gl_use_material(&sky_material);
+            draw_mesh(&sky_main);
+            gl_use_default_material();
+            set_lit(&lit_material, cam_pos);
             gl_use_material(&lit_material);
             draw_mesh(&city.lit);
             draw_mesh(&hero_hull);
             gl_use_default_material();
-
-            for m in [&glow_material, &hero_glow_material] {
-                m.set_uniform("u_cam_pos", cam_pos);
-                m.set_uniform("u_fog_color", fog_color);
-                m.set_uniform("u_fog_near", fog_near);
-                m.set_uniform("u_fog_far", fog_far);
-            }
+            // the bay, sampling the reflection pass
+            water_material.set_uniform("u_sun_dir", sun_to);
+            water_material.set_uniform("u_sun_color", sun_color);
+            water_material.set_uniform("u_cam_pos", cam_pos);
+            water_material.set_uniform("u_fog_color", fog_color);
+            water_material.set_uniform("u_fog_near", fog_near);
+            water_material.set_uniform("u_fog_far", fog_far);
+            water_material.set_uniform("u_time", t);
+            water_material.set_uniform("u_texel", 1.0 / SHADOW_RES as f32);
+            water_material.set_uniform("u_refl_vp", refl_vp);
+            water_material.set_uniform("u_light_vp", vp);
+            water_material.set_texture("u_refl_map", refl_rt.texture.clone());
+            water_material.set_texture("u_shadow_map", shadow_rt.texture.clone());
+            gl_use_material(&water_material);
+            draw_mesh(&water);
+            gl_use_default_material();
+            set_glow(&glow_material, cam_pos);
+            set_glow(&hero_glow_material, cam_pos);
             gl_use_material(&glow_material);
             draw_mesh(&city.emissive);
-            // sun disc: a billboard quad far along the sun direction,
-            // fog-exempt (uv.y = 0), depth-tested against the city
-            let view_dir = (cam_target - cam_pos).normalize();
-            let right = view_dir.cross(Vec3::Y).normalize();
-            let up2 = right.cross(view_dir);
-            let c = cam_pos + sun_to * 150.0;
-            let s = 11.0;
-            let mut sun_b = MeshBuilder::default();
-            sun_b.quad(
-                c - right * s - up2 * s,
-                c + right * s - up2 * s,
-                c + right * s + up2 * s,
-                c - right * s + up2 * s,
-                Color::new(1.0, 0.83, 0.58, 1.0),
-                0.0,
-                0.0,
-            );
-            draw_mesh(&sun_b.build());
+            draw_mesh(&dyn_glow);
             gl_use_default_material();
             gl_use_material(&hero_glow_material);
             draw_mesh(&hero_glow);
             gl_use_default_material();
         }
 
-        // ---- bloom + post (identical chain to the galaxy) ----
-        let look = post_look(0);
+        // ---- bloom + ACES post ----
         let (bw, bh) = (w / 2.0, h / 2.0);
-        bright_material.set_uniform("u_threshold", look.threshold);
+        bright_material.set_uniform("u_threshold", post_threshold);
         gl_use_material(&bright_material);
         rt_pass(bright_rt, &rt.texture, bw, bh);
         gl_use_default_material();
@@ -4018,12 +4766,12 @@ async fn run_hard(seed: u32) {
         set_default_camera();
         clear_background(BLACK);
         post_material.set_uniform("u_time", now as f32);
-        post_material.set_uniform("u_bloom_strength", look.bloom);
-        post_material.set_uniform("u_exposure", look.exposure);
-        post_material.set_uniform("u_vig", look.vig);
-        post_material.set_uniform("u_grain_amt", look.grain);
-        post_material.set_uniform("u_ca_amt", look.ca);
-        post_material.set_uniform("u_sat", look.sat);
+        post_material.set_uniform("u_bloom_strength", post_bloom);
+        post_material.set_uniform("u_exposure", post_exposure);
+        post_material.set_uniform("u_vig", post_vig);
+        post_material.set_uniform("u_grain_amt", post_grain);
+        post_material.set_uniform("u_ca_amt", post_ca);
+        post_material.set_uniform("u_sat", post_sat);
         post_material.set_texture("u_bloom", blur_b.texture.clone());
         gl_use_material(&post_material);
         draw_texture_ex(
@@ -4036,7 +4784,7 @@ async fn run_hard(seed: u32) {
         gl_use_default_material();
 
         if show_debug {
-            draw_text("NEBULA HARD - macroquad at its limit", 18.0, 30.0, 26.0, WHITE);
+            draw_text("NEBULA HARD v2 - golden-hour waterfront", 18.0, 30.0, 26.0, WHITE);
             draw_text(
                 &format!(
                     "FPS {} · {} buildings · {} lit verts · {} glow verts · hero craft on a banking loop",
@@ -4051,7 +4799,7 @@ async fn run_hard(seed: u32) {
                 Color::new(0.75, 0.8, 1.0, 0.9),
             );
             draw_text(
-                "real meshes · Blinn-Phong sun + hemisphere ambient · real-time shadow map 1024x1024 (packed depth, PCF 3x3)",
+                "real meshes · planar-reflection water · shadow map 1024x1024 (packed depth, PCF 3x3) · ACES post",
                 18.0,
                 76.0,
                 16.0,
