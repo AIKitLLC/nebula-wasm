@@ -96,7 +96,7 @@
     </select>
   </div>
   <div id="genres" style="margin-top:8px"></div>
-  <div style="margin-top:8px;color:#aebfff;font-weight:600">Top 10 theo số votes</div>
+  <div id="top10title" style="margin-top:8px;color:#aebfff;font-weight:600">Top 10 theo số votes</div>
   <div id="top10"></div>
   <div style="margin-top:10px;color:#8b96c9;font-size:12px">
   Kích thước điểm = votes (thang log) · Màu = rating: trắng-xanh = cao → tím → magenta = thấp.<br>
@@ -106,7 +106,7 @@
 
 <script type="module">
 import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
-import { buildLayout, buildPoints } from "./layout.mjs";
+import { buildLayout, buildPoints, topByVotes } from "./layout.mjs";
 
 const statEl = document.getElementById("querystat");
 let engine = null, totalRows = 0, bootMs = 0, lastBuildMs = 0;
@@ -118,6 +118,37 @@ let eraMin = 0, eraMax = 9999; // era filter (0..9999 = off); Rust reads via rul
 let minVotes = 0; // votes filter (0 = off); Rust reads via rulite_stat(11)
 let runtimeMin = 0, runtimeMax = 9999; // runtime filter (0..9999 = off); Rust reads via rulite_stat(12/13)
 let viewRev = 0;   // bumped on any view-param change; Rust polls it via rulite_stat(7)
+let titlesArr = null, lastGenre = -1; // titles sidecar (row-aligned); last view built by buildFor
+
+// Per-view Top 10 panel: recomputed with the SAME filter predicate the
+// galaxy build uses, from the column slices already in memory. Rows are
+// stored votes-desc, so topByVotes needs no sort. If the titles sidecar
+// failed to load, the static global top-10 from boot stays untouched.
+function renderTop() {
+  if (!titlesArr || !genreCol) return;
+  const top = topByVotes({ titles: titlesArr, genreCol, votesCol, ratingCol, yearCol, runtimeCol,
+    genreFilter: lastGenre, minRating, minYear: eraMin, maxYear: eraMax, minVotes,
+    minRuntime: runtimeMin, maxRuntime: runtimeMax });
+  const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  document.getElementById("top10title").textContent =
+    "Top " + top.length + " theo votes — view hiện tại";
+  document.getElementById("top10").innerHTML = top.map((t, i) =>
+    "<div>" + (i + 1) + ". " + esc(t.title) + " (" + t.year + ") — ★ " + t.rating.toFixed(1) +
+    " · " + Math.round(t.votes).toLocaleString("en-US") + " votes</div>").join("");
+}
+
+async function loadTitles() {
+  try {
+    const res = await fetch("titles.json.gz");
+    if (!res.ok) throw new Error("gz " + res.status);
+    const stream = res.body.pipeThrough(new DecompressionStream("gzip"));
+    titlesArr = JSON.parse(await new Response(stream).text());
+  } catch (e) {
+    try { titlesArr = await (await fetch("titles.json")).json(); }
+    catch (e2) { titlesArr = null; /* static global top-10 remains */ }
+  }
+  renderTop();
+}
 
 function refreshAggregates() {
   const aggR = engine.group_by("movies", 0, 2);
@@ -147,6 +178,8 @@ function buildFor(genre, dstPtr, capFloats) {
   yearCol = engine.slice_values("movies", 0, totalRows, 3);
   runtimeCol = engine.slice_values("movies", 0, totalRows, 4);
   const pts = buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter: genre, minRating, yearCol, minYear: eraMin, maxYear: eraMax, minVotes, runtimeCol, minRuntime: runtimeMin, maxRuntime: runtimeMax });
+  lastGenre = genre;
+  renderTop();
   lastBuildMs = performance.now() - a;
   const view = new Float32Array(wasm_memory.buffer, dstPtr, capFloats);
   view.set(pts.subarray(0, Math.min(pts.length, capFloats)));
@@ -221,6 +254,8 @@ document.getElementById("runtime").addEventListener("change", (ev) => {
   runtimeMin = lo; runtimeMax = hi;
   viewRev++; // same rebuild trigger as the rating slider
 });
+
+loadTitles(); // parallel with engine boot; panel upgrades when it lands
 
 try {
   const t0 = performance.now();

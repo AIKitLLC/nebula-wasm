@@ -68,6 +68,28 @@ export function buildLayout(aggRows, totalRows) {
 //   (runtimeMinutes; 0 = unknown, which falls in the lowest bucket
 //   only, exactly like unknown year falls in the pre-1950 era).
 //   Same post-RNG-draw rule; composes with all filters above.
+// Top-N by votes among the survivors of the SAME filter predicate
+// buildPoints applies (genre focus + rating + era + votes + runtime).
+// movies_rows.bin rows are stored in numVotes-desc order (build_rows.mjs
+// sort), so the first `limit` survivors in row order ARE the top-N by
+// votes of the current view — no sort needed. The harness verifies this
+// against an independent sort-based reference. Returns
+// [{row, title, year, rating, votes}] (title from the titles sidecar,
+// aligned by row index; may be null entries if the sidecar is absent).
+export function topByVotes({ titles, genreCol, votesCol, ratingCol, yearCol = null, runtimeCol = null, genreFilter = -1, minRating = 0, minYear = 0, maxYear = 9999, minVotes = 0, minRuntime = 0, maxRuntime = 9999, limit = 10 }) {
+  const out = [];
+  const n = genreCol.length;
+  for (let i = 0; i < n && out.length < limit; i++) {
+    if (genreFilter >= 0 && genreCol[i] !== genreFilter) continue;
+    if (ratingCol[i] < minRating) continue;
+    if (yearCol && (yearCol[i] < minYear || yearCol[i] > maxYear)) continue;
+    if (votesCol[i] < minVotes) continue;
+    if (runtimeCol && (runtimeCol[i] < minRuntime || runtimeCol[i] > maxRuntime)) continue;
+    out.push({ row: i, title: titles ? titles[i] : null, year: yearCol ? yearCol[i] : 0, rating: ratingCol[i], votes: votesCol[i] });
+  }
+  return out;
+}
+
 // The RNG stream always runs over ALL movies in row order, so a movie
 // keeps the same in-cluster position in both views.
 export function buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter, minRating = 0, yearCol = null, minYear = 0, maxYear = 9999, minVotes = 0, runtimeCol = null, minRuntime = 0, maxRuntime = 9999 }) {
