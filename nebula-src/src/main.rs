@@ -493,6 +493,60 @@ fn game_self_test() {
     println!("GAME TEST PASS rounds={GAME_ROUNDS} perfect_total={total} target0={}", game_target(0, 0));
 }
 
+// ---- Day 13 NEBULA v2: cinematic auto-tour (procedural only) ----
+// Key T starts a hands-free tour that composes the three systems
+// already shipped -- Day 4 hero presets, Day 5 shape-morph and
+// Day 6 shader looks -- into a 6-step showcase: every TOUR_STEP_SECS
+// the tour retargets the damped camera, morphs the shape and swaps
+// the post look in one move. The step table is a pure function so a
+// native self-test can verify the whole loop (coverage + variety)
+// without a browser. Any manual input (drag, wheel, M/P/1-4) stops
+// the tour instantly; T toggles it off; it never starts during the
+// Morph Match game and never enters data / LIVE / player modes.
+const TOUR_STEPS: usize = 6;
+const TOUR_STEP_SECS: f32 = 6.0;
+// (hero preset, shape, post look) per step
+fn tour_step(step: usize) -> (u8, u8, u8) {
+    match step % TOUR_STEPS {
+        0 => (1, 0, 0), // home, spiral, original
+        1 => (2, 0, 4), // core dive, spiral, vivid
+        2 => (1, 1, 2), // home, sphere, dream
+        3 => (4, 2, 1), // top-down, ring, cinema
+        4 => (3, 3, 4), // edge-on, cube, vivid
+        _ => (4, 0, 2), // top-down, spiral, dream
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn tour_self_test() {
+    let mut shapes = std::collections::HashSet::new();
+    let mut looks = std::collections::HashSet::new();
+    let mut presets = std::collections::HashSet::new();
+    let mut prev: Option<(u8, u8, u8)> = None;
+    for s in 0..TOUR_STEPS {
+        let (p, sh, lk) = tour_step(s);
+        assert!(hero_preset(p).is_some(), "step {s} preset {p} valid");
+        assert!(sh < SHAPE_COUNT, "step {s} shape in range");
+        assert!(lk < 5, "step {s} look in range");
+        if let Some(q) = prev {
+            assert!(q != (p, sh, lk), "step {s} differs from previous");
+            assert!(q.1 != sh || q.0 != p, "step {s} changes shape or camera");
+        }
+        prev = Some((p, sh, lk));
+        shapes.insert(sh);
+        looks.insert(lk);
+        presets.insert(p);
+    }
+    // the loop showcases everything: all 4 shapes, all 4 presets,
+    // at least 4 distinct looks, and wraps deterministically
+    assert_eq!(shapes.len(), SHAPE_COUNT as usize, "tour covers all shapes");
+    assert_eq!(presets.len(), 4, "tour covers all presets");
+    assert!(looks.len() >= 4, "tour covers >=4 looks: {}", looks.len());
+    assert_eq!(tour_step(TOUR_STEPS), tour_step(0), "tour wraps");
+    assert!(TOUR_STEP_SECS >= 5.0, "steps are watchable");
+    println!("TOUR TEST PASS steps={TOUR_STEPS} shapes={} presets={} looks={}", shapes.len(), presets.len(), looks.len());
+}
+
 // ---- Day 6 shader playground ----
 // Five post-processing looks over the existing post pass; P cycles
 // them, [ ] trim bloom and - = trim exposure on top of the look.
@@ -1872,6 +1926,7 @@ async fn main() {
         hero_self_test();
         shape_self_test();
         game_self_test();
+        tour_self_test();
         playground_self_test();
         config_self_test();
         if std::env::var("NEBULA_GLTF_FILE").is_ok() {
@@ -2052,6 +2107,12 @@ async fn main() {
     let mut game_score: u32 = 0;
     let mut game_time: f32 = GAME_ROUND_SECS;
     let mut game_tgt: u8 = 1;
+    // Day 13 v2 auto-tour state (procedural mode only). Off by
+    // default; NEBULA_TEST_TOUR=<step> (native only) pins the tour
+    // at a step so the composed state can be screenshot-checked.
+    let mut tour_on = false;
+    let mut tour_step_idx: usize = 0;
+    let mut tour_time: f32 = 0.0;
     #[cfg(not(target_arch = "wasm32"))]
     if !data_mode && std::env::var("NEBULA_TEST_GAME").is_ok() {
         game_on = true;
@@ -2145,6 +2206,35 @@ async fn main() {
         if let Some(p) = s.parse::<u8>().ok().and_then(hero_preset) {
             (yaw, pitch, dist) = p;
             (t_yaw, t_pitch, t_dist) = p;
+        }
+    }
+    // Day 13: pin the v2 tour at a step (native screenshot hook):
+    // camera, shape and look all land on the step's composed state.
+    #[cfg(not(target_arch = "wasm32"))]
+    if !data_mode {
+        if let Ok(s) = std::env::var("NEBULA_TEST_TOUR") {
+            if let Ok(v) = s.parse::<usize>() {
+                tour_on = true;
+                tour_time = 0.0;
+                let (p, sh, lk) = tour_step(v % TOUR_STEPS);
+                // idx holds the NEXT step once one is applied
+                tour_step_idx = (v + 1) % TOUR_STEPS;
+                if let Some(hp) = hero_preset(p) {
+                    (yaw, pitch, dist) = hp;
+                    (t_yaw, t_pitch, t_dist) = hp;
+                }
+                shape_idx = sh;
+                let pos = shape_positions(sh, &shape_base);
+                for (pt, c) in display_points.iter_mut().zip(&pos) {
+                    pt.center = *c;
+                }
+                target_points = display_points.clone();
+                shape_from = pos.clone();
+                shape_target = pos;
+                shape_t = 1.0;
+                chunks = build_chunks(&display_points);
+                look_idx = lk;
+            }
         }
     }
     let mut angle = 0.0_f32;
@@ -2287,6 +2377,54 @@ async fn main() {
                     game_time = GAME_ROUND_SECS;
                     game_tgt = game_target(game_round, shape_idx);
                 }
+            }
+        }
+        // Day 13 NEBULA v2 auto-tour: T toggles it (procedural only,
+        // never during a Morph Match game). Any manual input stops
+        // it at once, so the tour never fights the user.
+        if !data_mode && is_key_pressed(KeyCode::T) {
+            if tour_on {
+                tour_on = false;
+            } else if !game_on {
+                tour_on = true;
+                tour_step_idx = 0;
+                tour_time = TOUR_STEP_SECS; // apply step 0 this frame
+            }
+        }
+        if tour_on
+            && (is_mouse_button_pressed(MouseButton::Left)
+                || wheel != 0.0
+                || is_key_pressed(KeyCode::M)
+                || is_key_pressed(KeyCode::P)
+                || is_key_pressed(KeyCode::Key1)
+                || is_key_pressed(KeyCode::Key2)
+                || is_key_pressed(KeyCode::Key3)
+                || is_key_pressed(KeyCode::Key4))
+        {
+            tour_on = false;
+        }
+        if tour_on && !paused {
+            tour_time += dt;
+            if tour_time >= TOUR_STEP_SECS {
+                tour_time = 0.0;
+                let (p, sh, lk) = tour_step(tour_step_idx);
+                if let Some((y, pp, d)) = hero_preset(p) {
+                    t_yaw = y;
+                    t_pitch = pp;
+                    t_dist = d;
+                    fling_yaw = 0.0;
+                    fling_pitch = 0.0;
+                }
+                if sh != shape_idx {
+                    shape_idx = sh;
+                    shape_from = display_points.iter().map(|pt| pt.center).collect();
+                    shape_target = shape_positions(sh, &shape_base);
+                    shape_t = 0.0;
+                }
+                look_idx = lk;
+                bloom_trim = 0.0;
+                exposure_trim = 0.0;
+                tour_step_idx = (tour_step_idx + 1) % TOUR_STEPS;
             }
         }
         // Day 5 shape-morph: M cycles spiral -> sphere -> ring -> cube
@@ -2584,7 +2722,7 @@ async fn main() {
                 } else if data_mode {
                     "NEBULA x Movies"
                 } else {
-                    "NEBULA v0"
+                    "NEBULA v2"
                 },
                 18.0 * ui,
                 30.0 * ui,
@@ -2602,7 +2740,7 @@ async fn main() {
                     } else if touch_seen {
                         "drag orbit · pinch zoom · double-tap reset"
                     } else {
-                        "drag orbit · wheel zoom · dbl-click reset · Space pause · 1-4 hero views · M morph · P shader look · G game"
+                        "drag orbit · wheel zoom · dbl-click reset · Space pause · 1-4 hero views · M morph · P shader look · G game · T v2 tour"
                     }
                 ),
                 18.0 * ui,
@@ -2648,6 +2786,32 @@ async fn main() {
                         "press G to play Morph Match",
                         18.0 * ui,
                         120.0 * ui,
+                        16.0 * ui,
+                        Color::new(0.55, 0.62, 0.9, 0.9),
+                    );
+                }
+                // Day 13 v2 auto-tour status (procedural mode only)
+                if tour_on {
+                    let shown = (tour_step_idx + TOUR_STEPS - 1) % TOUR_STEPS;
+                    let (_, tsh, tlk) = tour_step(shown);
+                    draw_text(
+                        &format!(
+                            "TOUR v2 · step {}/{} · shape {} · look {} · any input stops",
+                            shown + 1,
+                            TOUR_STEPS,
+                            shape_name(tsh),
+                            post_look(tlk).name
+                        ),
+                        18.0 * ui,
+                        142.0 * ui,
+                        16.0 * ui,
+                        Color::new(1.0, 0.85, 0.45, 0.95),
+                    );
+                } else if !game_on && !game_over {
+                    draw_text(
+                        "press T for the v2 auto-tour",
+                        18.0 * ui,
+                        142.0 * ui,
                         16.0 * ui,
                         Color::new(0.55, 0.62, 0.9, 0.9),
                     );
