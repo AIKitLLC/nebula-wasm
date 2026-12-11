@@ -435,6 +435,64 @@ fn shape_self_test() {
     println!("SHAPE TEST PASS spiral_y={sp_y:.3} sphere_y={sph_y:.3} ring_y={ring_y:.3} ring_rad={ring_rad:.3} cube_out={cube_out:.3} travel={mean_travel:.2}");
 }
 
+// ---- Day 12 mini-game: Morph Match (procedural galaxy only) ----
+// Key G starts a 5-round game on top of the Day 5 morph machinery:
+// each round names a target shape; the player presses M to morph to
+// it before the 12 s round timer runs out. Landing the target shape
+// with the morph finished scores 100 + 10 per whole second left.
+// The rules are pure functions so a native self-test can simulate a
+// perfect game end to end; the game is off by default and never
+// enters data / LIVE / player modes, so old behaviour is untouched.
+const GAME_ROUNDS: u8 = 5;
+const GAME_ROUND_SECS: f32 = 12.0;
+
+// Deterministic target for a round: a shape different from the one
+// currently shown (so a round always needs at least one M press).
+fn game_target(round: u8, current: u8) -> u8 {
+    let mut s: u64 = 0x6a09_e667_f3bc_c909 ^ (round as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let r = rand01(&mut s);
+    let mut pick = (r * (SHAPE_COUNT as f32 - 1.0)) as u8 % (SHAPE_COUNT - 1);
+    if pick >= current % SHAPE_COUNT {
+        pick += 1;
+    }
+    pick % SHAPE_COUNT
+}
+
+fn game_round_score(time_left: f32) -> u32 {
+    100 + (time_left.clamp(0.0, GAME_ROUND_SECS) * 10.0) as u32
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn game_self_test() {
+    // a perfect game: every target differs from the current shape,
+    // consecutive targets differ, and the score accumulates inside
+    // the theoretical bounds (5 rounds x 100..220).
+    let mut current: u8 = 0;
+    let mut prev_target: Option<u8> = None;
+    let mut total: u32 = 0;
+    for round in 0..GAME_ROUNDS {
+        let t = game_target(round, current);
+        assert!(t != current, "round {round}: target {t} != current {current}");
+        assert!(t < SHAPE_COUNT, "target in range");
+        if let Some(p) = prev_target {
+            assert!(t != p, "consecutive targets differ");
+        }
+        prev_target = Some(t);
+        current = t; // player morphs to the target and lands it
+        total += game_round_score(GAME_ROUND_SECS - 1.4); // morph time
+    }
+    assert!(total >= GAME_ROUNDS as u32 * 100, "score floor: {total}");
+    assert!(total <= GAME_ROUNDS as u32 * 220, "score ceiling: {total}");
+    // scoring rewards speed monotonically and clamps out-of-range time
+    assert!(game_round_score(11.0) > game_round_score(5.0));
+    assert!(game_round_score(5.0) > game_round_score(0.0));
+    assert_eq!(game_round_score(0.0), 100);
+    assert_eq!(game_round_score(99.0), game_round_score(GAME_ROUND_SECS));
+    // target choice is deterministic
+    assert_eq!(game_target(2, 1), game_target(2, 1));
+    println!("GAME TEST PASS rounds={GAME_ROUNDS} perfect_total={total} target0={}", game_target(0, 0));
+}
+
 // ---- Day 6 shader playground ----
 // Five post-processing looks over the existing post pass; P cycles
 // them, [ ] trim bloom and - = trim exposure on top of the look.
@@ -1813,6 +1871,7 @@ async fn main() {
         audio_self_test();
         hero_self_test();
         shape_self_test();
+        game_self_test();
         playground_self_test();
         config_self_test();
         if std::env::var("NEBULA_GLTF_FILE").is_ok() {
@@ -1983,6 +2042,23 @@ async fn main() {
                 }
             }
         }
+    }
+    // Day 12 Morph Match state (procedural mode only). Off by default;
+    // NEBULA_TEST_GAME=1 (native only) pins a mid-game state so the
+    // overlay can be screenshot-checked.
+    let mut game_on = false;
+    let mut game_over = false;
+    let mut game_round: u8 = 0;
+    let mut game_score: u32 = 0;
+    let mut game_time: f32 = GAME_ROUND_SECS;
+    let mut game_tgt: u8 = 1;
+    #[cfg(not(target_arch = "wasm32"))]
+    if !data_mode && std::env::var("NEBULA_TEST_GAME").is_ok() {
+        game_on = true;
+        game_round = 1;
+        game_score = 206;
+        game_time = 7.3;
+        game_tgt = game_target(game_round, shape_idx);
     }
     let mut chunks = build_chunks(&display_points);
     // Day 6 shader playground state: current look + user trims on top
@@ -2190,6 +2266,29 @@ async fn main() {
         if globe_mode && is_key_pressed(KeyCode::A) {
             audio_on = !audio_on;
         }
+        // Day 12 Morph Match: G (re)starts the game (procedural only)
+        if !data_mode && is_key_pressed(KeyCode::G) {
+            game_on = true;
+            game_over = false;
+            game_round = 0;
+            game_score = 0;
+            game_time = GAME_ROUND_SECS;
+            game_tgt = game_target(0, shape_idx);
+        }
+        if game_on && !paused {
+            game_time -= dt;
+            if game_time <= 0.0 {
+                // round timed out: no score, advance or finish
+                if game_round + 1 >= GAME_ROUNDS {
+                    game_on = false;
+                    game_over = true;
+                } else {
+                    game_round += 1;
+                    game_time = GAME_ROUND_SECS;
+                    game_tgt = game_target(game_round, shape_idx);
+                }
+            }
+        }
         // Day 5 shape-morph: M cycles spiral -> sphere -> ring -> cube
         // (procedural mode only; data modes keep their real layouts)
         if !data_mode && is_key_pressed(KeyCode::M) {
@@ -2211,6 +2310,19 @@ async fn main() {
             if shape_t >= 1.0 {
                 for (i, p) in display_points.iter_mut().enumerate() {
                     p.center = shape_target[i % tl];
+                }
+                // Day 12: landing the target shape with the morph
+                // finished scores the round and advances the game.
+                if game_on && shape_idx == game_tgt {
+                    game_score += game_round_score(game_time);
+                    if game_round + 1 >= GAME_ROUNDS {
+                        game_on = false;
+                        game_over = true;
+                    } else {
+                        game_round += 1;
+                        game_time = GAME_ROUND_SECS;
+                        game_tgt = game_target(game_round, shape_idx);
+                    }
                 }
             }
             chunks = build_chunks(&display_points);
@@ -2490,7 +2602,7 @@ async fn main() {
                     } else if touch_seen {
                         "drag orbit · pinch zoom · double-tap reset"
                     } else {
-                        "drag orbit · wheel zoom · dbl-click reset · Space pause · 1-4 hero views · M morph · P shader look"
+                        "drag orbit · wheel zoom · dbl-click reset · Space pause · 1-4 hero views · M morph · P shader look · G game"
                     }
                 ),
                 18.0 * ui,
@@ -2506,6 +2618,40 @@ async fn main() {
                     16.0 * ui,
                     Color::new(0.55, 0.62, 0.9, 0.9),
                 );
+                // Day 12 Morph Match status (procedural mode only;
+                // y=120 is free here -- gltf/globe own it in their modes)
+                if game_on {
+                    draw_text(
+                        &format!(
+                            "GAME round {}/{} · target: {} · score {} · {:.0}s left · M morph to target",
+                            game_round + 1,
+                            GAME_ROUNDS,
+                            shape_name(game_tgt),
+                            game_score,
+                            game_time.max(0.0).ceil()
+                        ),
+                        18.0 * ui,
+                        120.0 * ui,
+                        16.0 * ui,
+                        Color::new(1.0, 0.85, 0.45, 0.95),
+                    );
+                } else if game_over {
+                    draw_text(
+                        &format!("GAME OVER · final score {} · press G to play again", game_score),
+                        18.0 * ui,
+                        120.0 * ui,
+                        16.0 * ui,
+                        Color::new(1.0, 0.85, 0.45, 0.95),
+                    );
+                } else {
+                    draw_text(
+                        "press G to play Morph Match",
+                        18.0 * ui,
+                        120.0 * ui,
+                        16.0 * ui,
+                        Color::new(0.55, 0.62, 0.9, 0.9),
+                    );
+                }
             }
             // Day 6: current shader-playground look, on its own line so
             // it never collides with the shape / LIVE-query lines above.
