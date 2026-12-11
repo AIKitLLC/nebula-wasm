@@ -85,6 +85,16 @@
       <option value="1000000">≥ 1.000.000 votes</option>
     </select>
   </div>
+  <div style="margin-top:6px;display:flex;align-items:center;gap:8px">
+    <span style="flex:none">Thời lượng</span>
+    <select id="runtime" style="flex:1;background:#101736;color:#dfe6ff;border:1px solid #26305e;border-radius:6px;padding:3px 6px;font:13px system-ui,sans-serif">
+      <option value="0,9999" selected>Mọi thời lượng</option>
+      <option value="0,90">≤ 90 phút</option>
+      <option value="91,120">91–120 phút</option>
+      <option value="121,150">121–150 phút</option>
+      <option value="151,9999">Trên 150 phút</option>
+    </select>
+  </div>
   <div id="genres" style="margin-top:8px"></div>
   <div style="margin-top:8px;color:#aebfff;font-weight:600">Top 10 theo số votes</div>
   <div id="top10"></div>
@@ -100,12 +110,13 @@ import { buildLayout, buildPoints } from "./layout.mjs";
 
 const statEl = document.getElementById("querystat");
 let engine = null, totalRows = 0, bootMs = 0, lastBuildMs = 0;
-let genreCol = null, votesCol = null, ratingCol = null, yearCol = null, ranked = null, genreNames = [];
+let genreCol = null, votesCol = null, ratingCol = null, yearCol = null, runtimeCol = null, ranked = null, genreNames = [];
 let colourById = null; // genre id -> legend dot colour (from meta.json)
 let selectedGenre = -1;
 let minRating = 0; // rating filter (0 = off); read by buildFor on rebuild
 let eraMin = 0, eraMax = 9999; // era filter (0..9999 = off); Rust reads via rulite_stat(9/10)
 let minVotes = 0; // votes filter (0 = off); Rust reads via rulite_stat(11)
+let runtimeMin = 0, runtimeMax = 9999; // runtime filter (0..9999 = off); Rust reads via rulite_stat(12/13)
 let viewRev = 0;   // bumped on any view-param change; Rust polls it via rulite_stat(7)
 
 function refreshAggregates() {
@@ -134,12 +145,13 @@ function buildFor(genre, dstPtr, capFloats) {
   votesCol = engine.slice_values("movies", 0, totalRows, 1);
   ratingCol = engine.slice_values("movies", 0, totalRows, 2);
   yearCol = engine.slice_values("movies", 0, totalRows, 3);
-  const pts = buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter: genre, minRating, yearCol, minYear: eraMin, maxYear: eraMax, minVotes });
+  runtimeCol = engine.slice_values("movies", 0, totalRows, 4);
+  const pts = buildPoints({ genreCol, votesCol, ratingCol, ranked, genreFilter: genre, minRating, yearCol, minYear: eraMin, maxYear: eraMax, minVotes, runtimeCol, minRuntime: runtimeMin, maxRuntime: runtimeMax });
   lastBuildMs = performance.now() - a;
   const view = new Float32Array(wasm_memory.buffer, dstPtr, capFloats);
   view.set(pts.subarray(0, Math.min(pts.length, capFloats)));
   // stats line
-  if (minRating > 0 || eraMin > 0 || eraMax < 9999 || minVotes > 0) {
+  if (minRating > 0 || eraMin > 0 || eraMax < 9999 || minVotes > 0 || runtimeMin > 0 || runtimeMax < 9999) {
     // Filtered view: the displayed count is the exact survivor count of
     // the build above (cross-checked in the Node harness against an
     // independent JS count and the engine's own filter_count_sum).
@@ -150,6 +162,9 @@ function buildFor(genre, dstPtr, capFloats) {
       (minRating > 0 ? " · ★ ≥ " + minRating.toFixed(1) : "") +
       (eraTxt ? " · " + eraTxt : "") +
       (minVotes > 0 ? " · ≥ " + minVotes.toLocaleString("en-US") + " votes" : "") +
+      (runtimeMax < 9999 && runtimeMin === 0 ? " · ≤ " + runtimeMax + " phút" :
+        runtimeMin > 0 && runtimeMax >= 9999 ? " · > " + (runtimeMin - 1) + " phút" :
+        runtimeMin > 0 ? " · " + runtimeMin + "–" + runtimeMax + " phút" : "") +
       " · " + (pts.length / 8).toLocaleString("en-US") +
       " phim · query " + lastBuildMs.toFixed(2) + " ms";
   } else if (genre < 0) {
@@ -201,6 +216,12 @@ document.getElementById("minvotes").addEventListener("change", (ev) => {
   viewRev++; // same rebuild trigger as the rating slider
 });
 
+document.getElementById("runtime").addEventListener("change", (ev) => {
+  const [lo, hi] = ev.target.value.split(",").map(Number);
+  runtimeMin = lo; runtimeMax = hi;
+  viewRev++; // same rebuild trigger as the rating slider
+});
+
 try {
   const t0 = performance.now();
   await init();
@@ -210,6 +231,7 @@ try {
   const votes = new Float64Array(buf, 8 + totalRows * 2, totalRows);
   const rating = new Float64Array(buf, 8 + totalRows * 2 + totalRows * 8, totalRows);
   const year = new Float64Array(buf, 8 + totalRows * 2 + totalRows * 8 + totalRows * 8, totalRows);
+  const runtime = new Float64Array(buf, 8 + totalRows * 2 + totalRows * 8 + totalRows * 8 + totalRows * 8, totalRows);
   genreNames = (await (await fetch("genres.json")).json()).map((g) => g.name);
   engine = new Engine();
   engine.create_table("movies");
@@ -217,6 +239,7 @@ try {
   engine.add_column("movies", votes);
   engine.add_column("movies", rating);
   engine.add_column("movies", year);
+  engine.add_column("movies", runtime);
   if (engine.row_count("movies") !== totalRows) throw new Error("row count mismatch");
   ranked = buildLayout(refreshAggregates(), totalRows);
   // genre colours for the legend dots: mean-rating colour per genre,
@@ -253,6 +276,8 @@ try {
           case 9: return eraMin;
           case 10: return eraMax;
           case 11: return minVotes;
+          case 12: return runtimeMin;
+          case 13: return runtimeMax;
           default: return 0;
         }
       };

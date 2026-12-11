@@ -1169,6 +1169,8 @@ mod bridge {
     pub const STAT_YEAR_MIN: i32 = 9;
     pub const STAT_YEAR_MAX: i32 = 10;
     pub const STAT_MIN_VOTES: i32 = 11;
+    pub const STAT_RUNTIME_MIN: i32 = 12;
+    pub const STAT_RUNTIME_MAX: i32 = 13;
 
     #[cfg(target_arch = "wasm32")]
     mod imp {
@@ -1284,6 +1286,17 @@ mod bridge {
                     .ok()
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0.0),
+                // Same idea for the runtime filter (Movies LIVE run
+                // 2026-12-11 09:05): NEBULA_TEST_RUNTIME_MIN/MAX pin
+                // the range so the overlay suffix can be checked.
+                12 => std::env::var("NEBULA_TEST_RUNTIME_MIN")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.0),
+                13 => std::env::var("NEBULA_TEST_RUNTIME_MAX")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(9999.0),
                 _ => 0.0,
             }
         }
@@ -2900,14 +2913,29 @@ async fn main() {
                 } else {
                     String::new()
                 };
+                let runtime_min = bridge::stat(bridge::STAT_RUNTIME_MIN);
+                let runtime_max_raw = bridge::stat(bridge::STAT_RUNTIME_MAX);
+                // Same stub guard as stat 10: an old page returns 0,
+                // which means "no upper bound", never runtime <= 0.
+                let runtime_max = if runtime_max_raw <= 0.0 { 9999.0 } else { runtime_max_raw };
+                let runtime_suffix = if runtime_min > 0.0 && runtime_max < 9999.0 {
+                    format!(" · runtime {}-{} min", runtime_min as i32, runtime_max as i32)
+                } else if runtime_max < 9999.0 {
+                    format!(" · runtime <= {} min", runtime_max as i32)
+                } else if runtime_min > 0.0 {
+                    format!(" · runtime >= {} min", runtime_min as i32)
+                } else {
+                    String::new()
+                };
                 draw_text(
                     &format!(
-                        "rulite LIVE query · {} · {} phim{}{}{} · group_by+slice {:.2} ms · pick a genre in the page",
+                        "rulite LIVE query · {} · {} phim{}{}{}{} · group_by+slice {:.2} ms · pick a genre in the page",
                         if cur_genre < 0 { "all genres".to_string() } else { genre_name(cur_genre) },
                         target_points.len(),
                         rating_suffix,
                         era_suffix,
                         votes_suffix,
+                        runtime_suffix,
                         last_query_ms
                     ),
                     18.0 * ui,
