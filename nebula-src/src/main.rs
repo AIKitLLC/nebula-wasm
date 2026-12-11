@@ -703,6 +703,112 @@ fn parse_glb(bytes: &[u8]) -> Option<GlbMesh> {
     Some(GlbMesh { positions, indices })
 }
 
+// Day 9 configurator (glTF mode): a "finish" is a colour ramp over a
+// point's relative radius (centre distance / 7.5, the normalised model
+// radius). Finish 0 reproduces the Day 8 ramp value-for-value, so the
+// default glTF image is unchanged; C cycles finishes, S cycles the
+// point-size steps, both recomputed from the untouched base points.
+const FINISH_COUNT: u8 = 4;
+fn finish_name(idx: u8) -> &'static str {
+    match idx {
+        1 => "ember",
+        2 => "ice",
+        3 => "gold",
+        _ => "nebula",
+    }
+}
+fn finish_color(idx: u8, rel: f32) -> Color {
+    let rel = rel.clamp(0.0, 1.0);
+    match idx {
+        1 => {
+            if rel < 0.5 {
+                let k = rel * 2.0;
+                Color::new(1.0, 0.96 - 0.30 * k, 0.88 - 0.68 * k, 0.45)
+            } else {
+                let k = (rel - 0.5) * 2.0;
+                Color::new(1.0 - 0.15 * k, 0.66 - 0.46 * k, 0.20 - 0.12 * k, 0.45)
+            }
+        }
+        2 => {
+            if rel < 0.5 {
+                let k = rel * 2.0;
+                Color::new(0.90 - 0.55 * k, 0.98 - 0.18 * k, 1.0, 0.45)
+            } else {
+                let k = (rel - 0.5) * 2.0;
+                Color::new(0.35 - 0.20 * k, 0.80 - 0.45 * k, 1.0 - 0.30 * k, 0.45)
+            }
+        }
+        3 => {
+            if rel < 0.5 {
+                let k = rel * 2.0;
+                Color::new(1.0, 0.92 - 0.10 * k, 0.70 - 0.35 * k, 0.45)
+            } else {
+                let k = (rel - 0.5) * 2.0;
+                Color::new(1.0 - 0.25 * k, 0.82 - 0.30 * k, 0.35 - 0.25 * k, 0.45)
+            }
+        }
+        _ => {
+            if rel < 0.5 {
+                let k = rel * 2.0;
+                Color::new(0.92 - 0.25 * k, 0.95 - 0.45 * k, 1.0, 0.45)
+            } else {
+                let k = (rel - 0.5) * 2.0;
+                Color::new(0.67 + 0.33 * k, 0.50 - 0.28 * k, 1.0 - 0.25 * k, 0.45)
+            }
+        }
+    }
+}
+const SIZE_STEPS: [f32; 4] = [0.7, 1.0, 1.5, 2.2];
+fn apply_config(base: &[GalaxyPoint], finish: u8, size_idx: usize) -> Vec<GalaxyPoint> {
+    let scale = SIZE_STEPS[size_idx % SIZE_STEPS.len()];
+    base.iter()
+        .map(|p| GalaxyPoint {
+            center: p.center,
+            size: p.size * scale,
+            color: finish_color(finish, p.center.length() / 7.5),
+        })
+        .collect()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn config_self_test() {
+    // finish 0 must equal the Day 8 inline ramp value-for-value
+    for rel in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+        let legacy = if rel < 0.5 {
+            let k = rel * 2.0;
+            Color::new(0.92 - 0.25 * k, 0.95 - 0.45 * k, 1.0, 0.45)
+        } else {
+            let k = (rel - 0.5) * 2.0;
+            Color::new(0.67 + 0.33 * k, 0.50 - 0.28 * k, 1.0 - 0.25 * k, 0.45)
+        };
+        let c = finish_color(0, rel);
+        assert!(c.r == legacy.r && c.g == legacy.g && c.b == legacy.b && c.a == legacy.a, "finish 0 == legacy at rel {rel}");
+    }
+    let mut names = std::collections::HashSet::new();
+    for i in 0..FINISH_COUNT {
+        assert!(names.insert(finish_name(i)), "finish names unique");
+        if i > 0 {
+            let (a, b) = (finish_color(0, 0.75), finish_color(i, 0.75));
+            assert!(a.r != b.r || a.g != b.g || a.b != b.b, "finish {i} differs from nebula");
+        }
+    }
+    // apply_config: positions untouched float-for-float, sizes scaled,
+    // colours come from the finish ramp at the point's own radius
+    let base = vec![
+        GalaxyPoint { center: vec3(3.0, 0.0, 0.0), size: 0.10, color: Color::new(0.0, 0.0, 0.0, 0.45) },
+        GalaxyPoint { center: vec3(0.0, -6.0, 0.0), size: 0.14, color: Color::new(0.0, 0.0, 0.0, 0.45) },
+    ];
+    let out = apply_config(&base, 1, 2);
+    assert_eq!(out.len(), 2);
+    assert!(out[0].center == base[0].center && out[1].center == base[1].center, "positions preserved");
+    assert!((out[0].size - 0.15).abs() < 1e-6 && (out[1].size - 0.21).abs() < 1e-6, "size x1.5");
+    let e = finish_color(1, 0.4);
+    assert!(out[0].color.r == e.r && out[0].color.g == e.g && out[0].color.b == e.b, "colour from finish");
+    let id = apply_config(&base, 0, 1);
+    assert!(id[0].size == base[0].size, "size step 1 is identity");
+    println!("CONFIG TEST PASS finishes={} sizes={:?}", FINISH_COUNT, SIZE_STEPS);
+}
+
 // Area-weighted surface sampling -> MAX_POINTS GalaxyPoints, centred
 // and scaled so the model's largest extent spans ~15 world units.
 // Colour = the galaxy ramp by relative radius; deterministic RNG.
@@ -741,13 +847,7 @@ fn glb_to_points(mesh: &GlbMesh) -> Vec<GalaxyPoint> {
         let sq = r1.sqrt();
         let p = a * (1.0 - sq) + b * (sq * (1.0 - r2)) + c * (sq * r2);
         let rel = (p.length() / 7.5).clamp(0.0, 1.0);
-        let color = if rel < 0.5 {
-            let k = rel * 2.0;
-            Color::new(0.92 - 0.25 * k, 0.95 - 0.45 * k, 1.0, 0.45)
-        } else {
-            let k = (rel - 0.5) * 2.0;
-            Color::new(0.67 + 0.33 * k, 0.50 - 0.28 * k, 1.0 - 0.25 * k, 0.45)
-        };
+        let color = finish_color(0, rel);
         pts.push(GalaxyPoint { center: p, size: 0.05 + 0.09 * rand01(&mut rng), color });
     }
     pts
@@ -1600,6 +1700,7 @@ async fn main() {
         hero_self_test();
         shape_self_test();
         playground_self_test();
+        config_self_test();
         if std::env::var("NEBULA_GLTF_FILE").is_ok() {
             gltf_self_test();
         }
@@ -1764,6 +1865,38 @@ async fn main() {
             if v < LOOK_COUNT {
                 look_idx = v;
             }
+        }
+    }
+    // Day 9 configurator state (glTF mode only): finish + point-size
+    // step, recomputed from the untouched base points on every change.
+    // NEBULA_TEST_FINISH / NEBULA_TEST_SIZE (native only) pin a config
+    // for screenshot checks.
+    let config_base: Vec<GalaxyPoint> = target_points.clone();
+    let mut finish_idx: u8 = 0;
+    let mut size_idx: usize = 1;
+    #[cfg(not(target_arch = "wasm32"))]
+    if gltf_mode {
+        let mut dirty = false;
+        if let Ok(s) = std::env::var("NEBULA_TEST_FINISH") {
+            if let Ok(v) = s.parse::<u8>() {
+                if v < FINISH_COUNT {
+                    finish_idx = v;
+                    dirty = true;
+                }
+            }
+        }
+        if let Ok(s) = std::env::var("NEBULA_TEST_SIZE") {
+            if let Ok(v) = s.parse::<usize>() {
+                if v < SIZE_STEPS.len() {
+                    size_idx = v;
+                    dirty = true;
+                }
+            }
+        }
+        if dirty {
+            display_points = apply_config(&config_base, finish_idx, size_idx);
+            target_points = display_points.clone();
+            chunks = build_chunks(&display_points);
         }
     }
     // nebula haze (procedural galaxy only)
@@ -1942,6 +2075,22 @@ async fn main() {
         }
         if is_key_pressed(KeyCode::Equal) {
             exposure_trim = trim_clamp(exposure_trim, 0.1, -1.0, 1.0);
+        }
+
+        // Day 9 configurator (glTF mode only): C cycles the finish,
+        // S cycles the point-size step; both rebuild from the base
+        // points so positions never drift and combos are exact.
+        if gltf_mode && is_key_pressed(KeyCode::C) {
+            finish_idx = (finish_idx + 1) % FINISH_COUNT;
+            display_points = apply_config(&config_base, finish_idx, size_idx);
+            target_points = display_points.clone();
+            chunks = build_chunks(&display_points);
+        }
+        if gltf_mode && is_key_pressed(KeyCode::S) {
+            size_idx = (size_idx + 1) % SIZE_STEPS.len();
+            display_points = apply_config(&config_base, finish_idx, size_idx);
+            target_points = display_points.clone();
+            chunks = build_chunks(&display_points);
         }
 
         // Day 4 hero presets: keys 1-4 retarget the damped camera
@@ -2201,6 +2350,19 @@ async fn main() {
                 16.0 * ui,
                 Color::new(0.55, 0.62, 0.9, 0.9),
             );
+            if gltf_mode {
+                draw_text(
+                    &format!(
+                        "finish: {} · size x{:.1} · C finish · S size",
+                        finish_name(finish_idx),
+                        SIZE_STEPS[size_idx % SIZE_STEPS.len()]
+                    ),
+                    18.0 * ui,
+                    120.0 * ui,
+                    16.0 * ui,
+                    Color::new(0.55, 0.62, 0.9, 0.9),
+                );
+            }
             if live_movies {
                 let min_rating = bridge::stat(bridge::STAT_MIN_RATING);
                 let rating_suffix = if min_rating > 0.0 {
