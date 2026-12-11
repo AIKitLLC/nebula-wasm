@@ -33,3 +33,14 @@ A 20,000-point spiral galaxy rendered in the browser by **Rust + macroquad/miniq
 macroquad was locked after a measured bake-off against Bevy/wgpu and threers on the same scene (build time, .wasm raw+gzip, LOC): macroquad 81.4 vs Bevy 67.8 vs threers 63.2 — details and all subsequent measurements are in `compare.html` (§1–§27).
 
 Source: `nebula-src/` (Rust, macroquad 0.4.16). Build: `cargo build --release --target wasm32-unknown-unknown`, then `wasm-opt -Oz`.
+
+## Template / starter kit (Day 14)
+
+**[nebula-template.zip](https://aikitllc.github.io/nebula-wasm/nebula-template.zip)**
+(211,433 B) — the shippable starter: the Day 13 `nebula.wasm`
+(511,130 B raw / 198,096 B gzip), the macroquad JS glue (37,407 B), a
+minimal shell with a no-WebGL fallback, and a README that documents the
+three data swaps (`points.bin` = N × 8 f32 records xyz/size/rgba,
+`model.glb` = static GLB → point-cloud configurator, `globe.bin`) plus an
+iframe embed snippet. Unzip, serve statically, swap the data file — no
+build step.
