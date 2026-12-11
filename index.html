@@ -20,6 +20,33 @@
     padding: 15vh 24px 0;
   }
   #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #hubbtn {
+    position: fixed; top: 12px; left: 12px; z-index: 30; display: none;
+    background: rgba(10,14,30,.88); color: #cfe0ff; border: 1px solid #33507e;
+    border-radius: 10px; padding: 9px 14px; font: 600 14px system-ui, sans-serif; cursor: pointer;
+  }
+  #hub {
+    position: fixed; top: 12px; left: 12px; z-index: 29; width: min(560px, calc(100vw - 24px));
+    max-height: calc(100vh - 24px); overflow-y: auto; box-sizing: border-box;
+    background: rgba(7,10,22,.93); border: 1px solid #2c4a7d; border-radius: 14px;
+    padding: 16px 18px 14px; color: #dfe6ff; font: 14px/1.45 system-ui, sans-serif;
+    backdrop-filter: blur(6px);
+  }
+  #hub h1 { font-size: 19px; margin: 0 28px 4px 0; }
+  #hub .sub { color: #9db4dd; font-size: 13px; margin: 0 0 12px; }
+  #hubclose {
+    position: absolute; top: 8px; right: 10px; background: none; border: none;
+    color: #9db4dd; font-size: 20px; cursor: pointer; padding: 4px 8px;
+  }
+  #hub .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  @media (max-width: 560px) { #hub .grid { grid-template-columns: 1fr; } }
+  #hub a.card {
+    display: block; background: rgba(30,44,80,.45); border: 1px solid #2c4a7d; border-radius: 10px;
+    padding: 9px 11px; color: #dfe6ff; text-decoration: none;
+  }
+  #hub a.card:hover { background: rgba(50,72,125,.55); border-color: #4a74b8; }
+  #hub a.card b { display: block; font-size: 14px; color: #a9c6ff; margin-bottom: 2px; }
+  #hub a.card span { font-size: 12.5px; color: #b9c8e8; }
 </style>
 </head>
 <body>
@@ -28,6 +55,38 @@
   <p>Your browser could not create a WebGL context, so the galaxy cannot start.<br>
   Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
 </div>
+<button id="hubbtn" type="button">☰ Tất cả demo</button>
+<nav id="hub" aria-label="Danh sách demo">
+  <button id="hubclose" type="button" aria-label="Đóng">✕</button>
+  <h1>NEBULA — mọi demo, một cú nhấp</h1>
+  <p class="sub">Thiên hà phía sau chạy bằng Rust + macroquad biên dịch sang WebAssembly. Mọi demo dưới đây mở ngay, không cần cài đặt hay đăng ký.</p>
+  <div class="grid">
+    <a class="card" href="./"><b>NEBULA Galaxy</b><span>Thiên hà xoắn ốc 20.000 điểm — chính trang này: kéo để xoay, phím T xem tour tự động, G chơi Morph Match.</span></a>
+    <a class="card" href="movies/"><b>NEBULA × Movies</b><span>20.000 phim IMDb thành mây điểm, tổng hợp bằng rulite.</span></a>
+    <a class="card" href="live-movies/"><b>Movies LIVE</b><span>Truy vấn rulite trực tiếp trong trang: lọc thể loại, điểm, số votes, thập kỷ — thiên hà morph theo kết quả.</span></a>
+    <a class="card" href="live/"><b>Player LIVE</b><span>Video được truy vấn từng khung hình từ rulite WASM ngay trong trang.</span></a>
+    <a class="card" href="video/"><b>NEBULA Player</b><span>Video lưu thành dòng dữ liệu trong rulite và phát lại (bản segment).</span></a>
+    <a class="card" href="flybrain/"><b>Não ruồi FlyWire</b><span>139.255 neuron ruồi giấm thật (FAFB v783) trên rulite, xung hoạt động chạy trên connectome thật.</span></a>
+    <a class="card" href="globe/"><b>Globe</b><span>Trái Đất 20.000 điểm từ dữ liệu đất liền Natural Earth thật, đập theo nhịp bass/mid/treble.</span></a>
+    <a class="card" href="gltf/"><b>glTF Configurator</b><span>Model GLB parse ngay trong WASM thành mây điểm, đổi finish và cỡ điểm trực tiếp.</span></a>
+    <a class="card" href="law/"><b>Luật Mỹ trên rulite</b><span>Toàn văn US Code + Hiến pháp: tìm kiếm toàn văn và đồ thị trích dẫn. Dữ liệu tải lười ~61 MB khi bạn tìm kiếm, có thanh tiến độ.</span></a>
+    <a class="card" href="replaydb/"><b>ReplayDB</b><span>Bản ghi màn hình nén thành dữ liệu truy vấn được, tìm theo nội dung — kèm extension Chrome tải về.</span></a>
+    <a class="card" href="nebula-template.zip"><b>Tải NEBULA Template ⬇</b><span>Starter kit 211 KB (zip): galaxy WASM + hướng dẫn gắn dữ liệu của bạn, giải nén là chạy.</span></a>
+    <a class="card" href="compare.html"><b>So sánh &amp; quyết định kỹ thuật</b><span>Tài liệu sống: bake-off chọn stack, mọi benchmark và quyết định có chấm điểm.</span></a>
+  </div>
+</nav>
+<script>
+  (function () {
+    var hub = document.getElementById('hub');
+    var btn = document.getElementById('hubbtn');
+    document.getElementById('hubclose').addEventListener('click', function () {
+      hub.style.display = 'none'; btn.style.display = 'block';
+    });
+    btn.addEventListener('click', function () {
+      hub.style.display = 'block'; btn.style.display = 'none';
+    });
+  })();
+</script>
 <canvas id="glcanvas" tabindex="1"></canvas>
 <script>
   (function () {
