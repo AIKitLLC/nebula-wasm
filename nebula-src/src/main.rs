@@ -531,6 +531,260 @@ fn parse_points_bin(bytes: &[u8]) -> Option<Vec<GalaxyPoint>> {
     points_from_f32(&floats)
 }
 
+// ---- Day 8 glTF spike: minimal in-app GLB loader ----
+// Scope (measured, see compare.html): static geometry only — GLB
+// container, POSITION f32 accessors + u8/u16/u32 indices, merged
+// across primitives. NO PBR/materials/textures/skinning/animation:
+// that stays the recorded Bevy switch trigger. The mesh is turned
+// into a NEBULA point cloud by area-weighted surface sampling, so any
+// static GLB dropped next to the page renders in the house style.
+// Returns None on any inconsistency -> caller falls back safely.
+struct GlbMesh {
+    positions: Vec<f32>, // xyz triples, raw model units
+    indices: Vec<u32>,
+}
+
+fn glb_json_numbers_after<'a>(json: &'a str, key: &str) -> Vec<f64> {
+    // every `key: <number>` occurrence, in order (used for POSITION /
+    // indices accessor indices inside mesh primitives)
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(rel) = json[from..].find(key) {
+        let at = from + rel + key.len();
+        let rest = &json[at..];
+        if let Some(colon) = rest.find(':') {
+            let tail = rest[colon + 1..].trim_start();
+            let num: String = tail
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '.')
+                .collect();
+            if let Ok(v) = num.parse::<f64>() {
+                out.push(v);
+            }
+        }
+        from = at;
+    }
+    out
+}
+
+fn glb_json_objects(json: &str, key: &str) -> Vec<String> {
+    // the {...} objects of the array stored under `key`, in order
+    let mut out = Vec::new();
+    let Some(krel) = json.find(key) else { return out };
+    let rest = &json[krel + key.len()..];
+    let Some(brel) = rest.find('[') else { return out };
+    let arr = &rest[brel..];
+    let mut depth = 0i32;
+    let mut start: Option<usize> = None;
+    for (i, c) in arr.char_indices() {
+        match c {
+            '{' => {
+                if depth == 0 {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some(s) = start.take() {
+                        out.push(arr[s..=i].to_string());
+                    }
+                }
+            }
+            ']' if depth == 0 => break,
+            _ => {}
+        }
+    }
+    out
+}
+
+fn glb_obj_num(obj: &str, key: &str) -> Option<f64> {
+    let rel = obj.find(key)?;
+    let rest = &obj[rel + key.len()..];
+    let colon = rest.find(':')?;
+    let tail = rest[colon + 1..].trim_start();
+    let num: String = tail
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '.')
+        .collect();
+    num.parse::<f64>().ok()
+}
+
+fn parse_glb(bytes: &[u8]) -> Option<GlbMesh> {
+    if bytes.len() < 20 || &bytes[0..4] != b"glTF" {
+        return None;
+    }
+    let u32le = |o: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(bytes.get(o..o + 4)?.try_into().ok()?))
+    };
+    if u32le(4)? != 2 {
+        return None;
+    }
+    let json_len = u32le(12)? as usize;
+    if &bytes.get(16..20)? != b"JSON" {
+        return None;
+    }
+    let json = std::str::from_utf8(bytes.get(20..20 + json_len)?).ok()?;
+    let bin_at = 20 + json_len;
+    let bin_len = u32le(bin_at)? as usize;
+    if &bytes.get(bin_at + 4..bin_at + 8)? != b"BIN\0" {
+        return None;
+    }
+    let bin = bytes.get(bin_at + 8..bin_at + 8 + bin_len)?;
+
+    // accessors + bufferViews as (bufferView, byteOffset, componentType, count)
+    let mut accessors: Vec<(usize, usize, u32, usize)> = Vec::new();
+    for obj in glb_json_objects(json, "\"accessors\"") {
+        accessors.push((
+            glb_obj_num(&obj, "\"bufferView\"")? as usize,
+            glb_obj_num(&obj, "\"byteOffset\"").unwrap_or(0.0) as usize,
+            glb_obj_num(&obj, "\"componentType\"")? as u32,
+            glb_obj_num(&obj, "\"count\"")? as usize,
+        ));
+    }
+    let mut views: Vec<(usize, usize)> = Vec::new(); // (byteOffset, byteLength)
+    for obj in glb_json_objects(json, "\"bufferViews\"") {
+        views.push((
+            glb_obj_num(&obj, "\"byteOffset\"").unwrap_or(0.0) as usize,
+            glb_obj_num(&obj, "\"byteLength\"")? as usize,
+        ));
+    }
+    let pos_accs = glb_json_numbers_after(json, "\"POSITION\"");
+    let idx_accs = glb_json_numbers_after(json, "\"indices\"");
+    if pos_accs.is_empty() || pos_accs.len() != idx_accs.len() && !idx_accs.is_empty() {
+        // primitives without indices are allowed only if ALL lack them
+        if !(idx_accs.is_empty()) {
+            return None;
+        }
+    }
+    let mut positions: Vec<f32> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    for (pi, pacc) in pos_accs.iter().enumerate() {
+        let (bv, aoff, ct, count) = *accessors.get(*pacc as usize)?;
+        if ct != 5126 {
+            return None; // POSITION must be f32 VEC3 in this spike
+        }
+        let (voff, _vlen) = *views.get(bv)?;
+        let base = voff + aoff;
+        let vbase = positions.len() / 3;
+        for i in 0..count * 3 {
+            let o = base + i * 4;
+            positions.push(f32::from_le_bytes(bin.get(o..o + 4)?.try_into().ok()?));
+        }
+        if let Some(iacc) = idx_accs.get(pi) {
+            let (ibv, iaoff, ict, icount) = *accessors.get(*iacc as usize)?;
+            let (ioff, _ilen) = *views.get(ibv)?;
+            let ibase = ioff + iaoff;
+            for i in 0..icount {
+                let v = match ict {
+                    5123 => {
+                        let o = ibase + i * 2;
+                        u16::from_le_bytes(bin.get(o..o + 2)?.try_into().ok()?) as u32
+                    }
+                    5125 => {
+                        let o = ibase + i * 4;
+                        u32::from_le_bytes(bin.get(o..o + 4)?.try_into().ok()?)
+                    }
+                    5121 => *bin.get(ibase + i)? as u32,
+                    _ => return None,
+                };
+                indices.push(vbase as u32 + v);
+            }
+        } else {
+            for i in 0..count {
+                indices.push(vbase as u32 + i as u32);
+            }
+        }
+    }
+    if positions.len() < 9 || indices.len() < 3 || !positions.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    Some(GlbMesh { positions, indices })
+}
+
+// Area-weighted surface sampling -> MAX_POINTS GalaxyPoints, centred
+// and scaled so the model's largest extent spans ~15 world units.
+// Colour = the galaxy ramp by relative radius; deterministic RNG.
+fn glb_to_points(mesh: &GlbMesh) -> Vec<GalaxyPoint> {
+    let n = mesh.positions.len() / 3;
+    let (mut mn, mut mx) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for i in 0..n {
+        for k in 0..3 {
+            mn[k] = mn[k].min(mesh.positions[i * 3 + k]);
+            mx[k] = mx[k].max(mesh.positions[i * 3 + k]);
+        }
+    }
+    let center = vec3((mn[0] + mx[0]) / 2.0, (mn[1] + mx[1]) / 2.0, (mn[2] + mx[2]) / 2.0);
+    let extent = ((mx[0] - mn[0]).max(mx[1] - mn[1]).max(mx[2] - mn[2])).max(1e-6);
+    let scale = 15.0 / extent;
+    let vert = |i: u32| -> Vec3 {
+        let j = (i as usize) * 3;
+        (vec3(mesh.positions[j], mesh.positions[j + 1], mesh.positions[j + 2]) - center) * scale
+    };
+    // cumulative triangle areas
+    let tris = mesh.indices.len() / 3;
+    let mut cum: Vec<f32> = Vec::with_capacity(tris);
+    let mut total = 0.0f32;
+    for t in 0..tris {
+        let (a, b, c) = (vert(mesh.indices[t * 3]), vert(mesh.indices[t * 3 + 1]), vert(mesh.indices[t * 3 + 2]));
+        total += (b - a).cross(c - a).length() * 0.5;
+        cum.push(total);
+    }
+    let mut rng: u64 = 0x51_7c_c1_b7_27_22_0a_95;
+    let mut pts = Vec::with_capacity(MAX_POINTS);
+    for _ in 0..MAX_POINTS {
+        let pick = rand01(&mut rng) * total;
+        let t = cum.partition_point(|&c| c < pick).min(tris - 1);
+        let (a, b, c) = (vert(mesh.indices[t * 3]), vert(mesh.indices[t * 3 + 1]), vert(mesh.indices[t * 3 + 2]));
+        let (r1, r2) = (rand01(&mut rng), rand01(&mut rng));
+        let sq = r1.sqrt();
+        let p = a * (1.0 - sq) + b * (sq * (1.0 - r2)) + c * (sq * r2);
+        let rel = (p.length() / 7.5).clamp(0.0, 1.0);
+        let color = if rel < 0.5 {
+            let k = rel * 2.0;
+            Color::new(0.92 - 0.25 * k, 0.95 - 0.45 * k, 1.0, 0.45)
+        } else {
+            let k = (rel - 0.5) * 2.0;
+            Color::new(0.67 + 0.33 * k, 0.50 - 0.28 * k, 1.0 - 0.25 * k, 0.45)
+        };
+        pts.push(GalaxyPoint { center: p, size: 0.05 + 0.09 * rand01(&mut rng), color });
+    }
+    pts
+}
+
+fn parse_glb_points(bytes: &[u8]) -> Option<Vec<GalaxyPoint>> {
+    let mesh = parse_glb(bytes)?;
+    Some(glb_to_points(&mesh))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn gltf_self_test() {
+    // NEBULA_GLTF_FILE points at a GLB; prints stats the harness
+    // compares against an independent Node reference parse.
+    let path = std::env::var("NEBULA_GLTF_FILE").expect("NEBULA_GLTF_FILE set");
+    let bytes = std::fs::read(&path).expect("read glb");
+    let mesh = parse_glb(&bytes).expect("parse glb");
+    let n = mesh.positions.len() / 3;
+    let (mut mn, mut mx) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for i in 0..n {
+        for k in 0..3 {
+            mn[k] = mn[k].min(mesh.positions[i * 3 + k]);
+            mx[k] = mx[k].max(mesh.positions[i * 3 + k]);
+        }
+    }
+    let pts = glb_to_points(&mesh);
+    assert_eq!(pts.len(), MAX_POINTS);
+    assert!(pts.iter().all(|p| p.center.is_finite() && p.center.length() <= 7.6));
+    println!(
+        "GLTF TEST PASS verts={} tris={} sampled={} bbox=({:.4},{:.4},{:.4})..({:.4},{:.4},{:.4})",
+        n,
+        mesh.indices.len() / 3,
+        pts.len(),
+        mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]
+    );
+}
+
 fn build_chunks(points: &[GalaxyPoint]) -> Vec<Mesh> {
     points
         .chunks(CHUNK_POINTS)
@@ -1346,6 +1600,9 @@ async fn main() {
         hero_self_test();
         shape_self_test();
         playground_self_test();
+        if std::env::var("NEBULA_GLTF_FILE").is_ok() {
+            gltf_self_test();
+        }
     }
 
     // LIVE player mode: the hosting page registered the rulite bridge
@@ -1428,6 +1685,7 @@ async fn main() {
     // pushed through the bridge. Falls through to the file modes when
     // the bridge is absent or returns nothing.
     let mut live_movies = bridge::mode() == 2;
+    let mut gltf_mode = false;
     let (points, data_mode) = if live_movies {
         match bridge_build_points(-1) {
             Some(pts) => (pts, true),
@@ -1437,14 +1695,24 @@ async fn main() {
             }
         }
     } else {
-        // Data mode: if a points.bin sits next to the page/binary, render
-        // the dataset it encodes (NEBULA x Movies); else procedural.
-        match macroquad::file::load_file("points.bin").await {
-            Ok(bytes) => match parse_points_bin(&bytes) {
-                Some(pts) => (pts, true),
+        // Day 8 glTF mode first: a model.glb next to the page renders
+        // as a surface-sampled point cloud; then the points.bin data
+        // mode (NEBULA x Movies); else procedural.
+        match macroquad::file::load_file("model.glb").await {
+            Ok(bytes) => match parse_glb_points(&bytes) {
+                Some(pts) => {
+                    gltf_mode = true;
+                    (pts, true)
+                }
                 None => (generate_points(), false),
             },
-            Err(_) => (generate_points(), false),
+            Err(_) => match macroquad::file::load_file("points.bin").await {
+                Ok(bytes) => match parse_points_bin(&bytes) {
+                    Some(pts) => (pts, true),
+                    None => (generate_points(), false),
+                },
+                Err(_) => (generate_points(), false),
+            },
         }
     };
     let mut total_points = points.len();
@@ -1881,6 +2149,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if gltf_mode {
+                    "NEBULA x glTF"
                 } else if data_mode {
                     "NEBULA x Movies"
                 } else {
