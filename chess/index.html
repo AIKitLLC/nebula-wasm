@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Chess — 500.000 ván cờ Lichess trên rulite WASM</title>
+<meta name="description" content="500.000 ván cờ rated đầu tiên của tháng 11/2026 trên Lichess được rulite WASM query trực tiếp trong trang; bản đồ 3D 20.000 ván mẫu theo cụm khai cuộc ECO do Rust + macroquad WASM vẽ; bấm vào ván để phát lại từng nước từ mã hoá legal-move-index 1 byte/ply.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas#glcanvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button, #replay button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover, #replay button:hover { background: #1f2c63; }
+  #panel input, #replay input, #replay select {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; font: 12.5px system-ui, sans-serif;
+  }
+  #panel input { width: 120px; }
+  #replay input { width: 90px; }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms, #rstatus .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+  #replay {
+    position: fixed; right: 12px; bottom: 34px; z-index: 10; width: 300px; max-width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #replay h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #board { display: block; margin: 8px auto 4px; border: 1px solid #2c3a75; border-radius: 4px; }
+  #rstatus { white-space: pre-wrap; word-break: break-word; min-height: 20px; }
+  @media (max-width: 900px) { #replay { display: none; } }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the chess map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Lichess Open Database (CC0) — 500.000 ván rated đầu tiên của 11/2026<br>
+(trích từ corpus 8,41 tỉ ván; đây là một slice, không phải toàn bộ corpus)<br>
+Bản đồ: 20.000 ván mẫu, cụm theo nhóm khai cuộc ECO trên cầu, màu = kết quả<br>
+(Trắng thắng xanh-trắng · Đen thắng hồng · Hoà tím), cỡ = độ dài ván · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 500.000 ván Lichess ngay trong trang</h2>
+  <div>
+    <button id="b-eco">Theo mã ECO</button>
+    <button id="b-opening">Top khai cuộc</button>
+    <button id="b-result">Theo kết quả</button>
+    <button id="b-band">Elo 1800–2000 hai bên</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + 500.000 ván (6,1 MB gz)…</div>
+</div>
+<div id="replay">
+  <h2>Phát lại ván cờ — giải mã legal-move-index trong trang</h2>
+  <div>
+    <select id="topgames"></select>
+    <button id="b-top">Mở ván</button>
+  </div>
+  <div style="margin-top:4px">
+    <input id="grow" type="number" min="0" max="499999" placeholder="Số ván 0–499999">
+    <button id="b-open">Mở theo số</button>
+  </div>
+  <canvas id="board" width="288" height="288"></canvas>
+  <div>
+    <button id="b-first">⏮</button>
+    <button id="b-prev">◀</button>
+    <button id="b-play">▶</button>
+    <button id="b-next">▶|</button>
+    <button id="b-last">⏭</button>
+    <span id="ply">—</span>
+  </div>
+  <div id="rstatus">Chọn một ván: nước đi chỉ tải khi mở ván (cửa sổ 4.096 ván ≈ 186 KB gz).</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+import { startState, legalMoves, makeMove } from "./chess.js";
+
+const out = document.getElementById("out");
+const rstatus = document.getElementById("rstatus");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0;
+// cols: result, welo, belo, eco, opening_id, tc_base, tc_inc, term, nplies, moves_off
+const COL = { result: 0, welo: 1, belo: 2, eco: 3, opening: 4, nplies: 8, off: 9 };
+const RES = ["1-0 (Trắng thắng)", "0-1 (Đen thắng)", "1/2-1/2 (Hoà)", "*"];
+const ecoCode = (k) => "ABCDE"[Math.floor(k / 100)] + String(k % 100).padStart(2, "0");
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([
+    (async () => {
+      const blob = await (await fetch("chess_cols.bin.gz")).blob();
+      const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+      return new Response(stream).arrayBuffer();
+    })(),
+    fetch("chess_meta.json"),
+  ]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("games");
+  const t0 = performance.now();
+  for (let c = 0; c < 10; c++) {
+    engine.add_column("games", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("games", COL.off);
+  const loadMs = performance.now() - t0;
+  const sel = document.getElementById("topgames");
+  for (const g of meta.top_games) {
+    const o = document.createElement("option");
+    o.value = g.row;
+    o.textContent = `#${g.row} · ${g.welo} vs ${g.belo} · ${g.opening} · ${g.result}`;
+    sel.appendChild(o);
+  }
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> ván vào rulite (${loadMs.toFixed(1)} ms). ` +
+    `Bản đồ 3D vẽ 20.000 ván mẫu (mỗi ván thứ 25, Elo cao xếp trước). Chọn một query:`;
+}
+
+document.getElementById("b-eco").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by mã ECO (476 nhóm):", () => engine.group_by("games", COL.eco, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [ecoCode(k), r.counts[i]]).sort((a, b) => b[1] - a[1]).slice(0, 15);
+  out.innerHTML = html + "\nTop 15: " + pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join(" · ");
+};
+document.getElementById("b-opening").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by khai cuộc:", () => engine.group_by("games", COL.opening, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.openings[k], r.counts[i]]).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  out.innerHTML = html + "\n" + pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-result").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by kết quả:", () => engine.group_by("games", COL.result, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [RES[k], r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + "\n" + pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join(" · ");
+};
+document.getElementById("b-band").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("quét Elo hai bên trong [1800, 2000):", () => {
+    const welo = engine.slice_values("games", 0, N, COL.welo);
+    const belo = engine.slice_values("games", 0, N, COL.belo);
+    const res = engine.slice_values("games", 0, N, COL.result);
+    let all = 0, ww = 0;
+    for (let i = 0; i < N; i++) {
+      if (welo[i] >= 1800 && welo[i] < 2000 && belo[i] >= 1800 && belo[i] < 2000) { all++; if (res[i] === 0) ww++; }
+    }
+    return { all, ww };
+  });
+  out.innerHTML = html + `\n<b>${fmt(r.all)}</b> ván cả hai kỳ thủ đều 1800–2000 Elo, trong đó Trắng thắng <b>${fmt(r.ww)}</b>.`;
+};
+
+// ---------- replay ----------
+const WIN = 4096;
+const winCache = new Map();
+let game = null; // { row, coords: [[from,to],...], states: [boardArray...], ply }
+const GLYPH = { 1: "♟", 2: "♞", 3: "♝", 4: "♜", 5: "♛", 6: "♚" };
+
+async function fetchWindow(w) {
+  if (winCache.has(w)) return winCache.get(w);
+  const t0 = performance.now();
+  const blob = await (await fetch(`moves/win_${String(w).padStart(3, "0")}.bin.gz`)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  const buf = new Uint8Array(await new Response(stream).arrayBuffer());
+  const ms = performance.now() - t0;
+  const entry = { buf, ms, gz: blob.size };
+  winCache.set(w, entry);
+  return entry;
+}
+
+function drawBoard(b, lastTo) {
+  const cv = document.getElementById("board");
+  const ctx = cv.getContext("2d");
+  const S = 36;
+  for (let r = 0; r < 8; r++) {
+    for (let f = 0; f < 8; f++) {
+      const sq = f + 8 * (7 - r); // display row r shows rank (7-r)
+      ctx.fillStyle = sq === lastTo ? "#7a6a2f" : ((f + r) % 2 === 0 ? "#e8e0c8" : "#7d945d");
+      ctx.fillRect(f * S, r * S, S, S);
+      const pc = b[sq];
+      if (pc !== 0) {
+        ctx.font = "26px system-ui, sans-serif";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = pc > 0 ? "#ffffff" : "#111111";
+        ctx.strokeStyle = pc > 0 ? "#111111" : "#eeeeee";
+        ctx.lineWidth = 2;
+        const g = GLYPH[Math.abs(pc)];
+        ctx.strokeText(g, f * S + S / 2, r * S + S / 2 + 1);
+        ctx.fillText(g, f * S + S / 2, r * S + S / 2 + 1);
+      }
+    }
+  }
+}
+
+function showPly(p) {
+  if (!game) return;
+  game.ply = Math.max(0, Math.min(game.coords.length, p));
+  const st = startState();
+  let lastTo = -1;
+  for (let i = 0; i < game.ply; i++) {
+    const legal = legalMoves(st);
+    const mv = legal[game.bytes[i]];
+    lastTo = mv.to;
+    makeMove(st, mv);
+  }
+  drawBoard(st.b, lastTo);
+  document.getElementById("ply").textContent =
+    `nước ${game.ply}/${game.coords.length}`;
+}
+
+async function openGame(row) {
+  if (!engine || !meta) return;
+  row = Math.floor(Number(row));
+  if (!(row >= 0 && row < N)) { rstatus.textContent = "Số ván ngoài phạm vi 0–499999."; return; }
+  const off = engine.slice_values("games", row, row + 1, COL.off)[0];
+  const nplies = engine.slice_values("games", row, row + 1, COL.nplies)[0];
+  const welo = engine.slice_values("games", row, row + 1, COL.welo)[0];
+  const belo = engine.slice_values("games", row, row + 1, COL.belo)[0];
+  const eco = ecoCode(engine.slice_values("games", row, row + 1, COL.eco)[0]);
+  const opid = engine.slice_values("games", row, row + 1, COL.opening)[0];
+  const res = RES[engine.slice_values("games", row, row + 1, COL.result)[0]];
+  const w = Math.floor(row / WIN);
+  const wstart = engine.slice_values("games", w * WIN, w * WIN + 1, COL.off)[0];
+  rstatus.textContent = `Đang tải cửa sổ nước đi ${w}…`;
+  const { buf, ms, gz } = await fetchWindow(w);
+  const bytes = buf.slice(off - wstart, off - wstart + nplies);
+  // decode fully once to validate every index against the legal-move list
+  const st = startState();
+  const coords = [];
+  let ok = true;
+  for (let i = 0; i < nplies; i++) {
+    const legal = legalMoves(st);
+    if (bytes[i] >= legal.length) { ok = false; break; }
+    coords.push([legal[bytes[i]].from, legal[bytes[i]].to]);
+    makeMove(st, legal[bytes[i]]);
+  }
+  if (!ok) { rstatus.textContent = "Giải mã thất bại ở ván này."; return; }
+  game = { row, bytes, coords, ply: 0 };
+  stopPlay();
+  showPly(0);
+  rstatus.innerHTML = `Ván <b>#${row}</b> — ${meta.openings[opid]} (${eco}) · Trắng ${welo} vs Đen ${belo} · ${res} · ${nplies} ply.\n` +
+    `Cửa sổ ${w}: ${fmt(gz)} B gz tải trong <span class="ms">${ms.toFixed(0)} ms</span>; ván giải mã exact ${nplies} nước (1 byte/ply). Dùng ◀ ▶ hoặc nút play.`;
+}
+
+let timer = null;
+function stopPlay() {
+  if (timer) { clearInterval(timer); timer = null; document.getElementById("b-play").textContent = "▶"; }
+}
+document.getElementById("b-top").onclick = () => openGame(document.getElementById("topgames").value);
+document.getElementById("b-open").onclick = () => openGame(document.getElementById("grow").value);
+document.getElementById("b-first").onclick = () => { stopPlay(); showPly(0); };
+document.getElementById("b-prev").onclick = () => { stopPlay(); showPly((game?.ply ?? 0) - 1); };
+document.getElementById("b-next").onclick = () => { stopPlay(); showPly((game?.ply ?? 0) + 1); };
+document.getElementById("b-last").onclick = () => { stopPlay(); showPly(game ? game.coords.length : 0); };
+document.getElementById("b-play").onclick = (e) => {
+  if (!game) return;
+  if (timer) { stopPlay(); return; }
+  e.target.textContent = "⏸";
+  timer = setInterval(() => {
+    if (game.ply >= game.coords.length) { stopPlay(); return; }
+    showPly(game.ply + 1);
+  }, 450);
+};
+
+drawBoard(startState().b, -1);
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ cờ vẫn chạy)."; });
+</script>
+</body>
+</html>
