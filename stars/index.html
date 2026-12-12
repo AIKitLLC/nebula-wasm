@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Stars — 119.614 sao HYG trên rulite WASM</title>
+<meta name="description" content="Trường sao thật từ HYG Database v4.4: 20.000 sao sáng nhất ở vị trí thật do Rust + macroquad WASM vẽ, toàn bộ catalog 119.614 sao được rulite WASM query trực tiếp trong trang.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 170px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the star field cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: HYG Database v4.4 (astronexus) · CC BY-SA 4.0<br>
+20.000 sao sáng nhất ở hướng thật, bán kính nén log theo khoảng cách · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query toàn catalog 119.614 sao ngay trong trang</h2>
+  <div>
+    <button id="b-spect">Theo lớp phổ</button>
+    <button id="b-con">Top chòm sao</button>
+    <button id="b-naked">Sao thấy bằng mắt thường</button>
+    <button id="b-near">Trong 10 pc</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" list="named" placeholder="Tên sao, ví dụ Sirius…">
+    <datalist id="named"></datalist>
+    <button id="b-lookup">Tra cứu</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + catalog…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0;
+const COL = { rowid: 0, x: 1, y: 2, z: 3, dist: 4, mag: 5, ci: 6, con: 7, spect: 8 };
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([
+    (async () => {
+      const blob = await (await fetch("stars_cols.bin.gz")).blob();
+      const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+      return new Response(stream).arrayBuffer();
+    })(),
+    fetch("stars_meta.json"),
+  ]);
+  meta = await metaRes.json();
+  const raw = new Uint8Array(colsBuf);
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("stars");
+  const t0 = performance.now();
+  for (let c = 0; c < 9; c++) {
+    engine.add_column("stars", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("stars", 0);
+  const loadMs = performance.now() - t0;
+  const dl = document.getElementById("named");
+  for (const s of meta.named) {
+    const o = document.createElement("option");
+    o.value = s.name;
+    dl.appendChild(o);
+  }
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> sao vào rulite (${loadMs.toFixed(1)} ms). ` +
+    `Bản đồ 3D phía trên vẽ ${fmt(meta.rendered)} sao sáng nhất (mag ≤ ${meta.mag_cutoff.toFixed(2)}). Chọn một query:`;
+}
+
+document.getElementById("b-spect").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by lớp phổ:", () => engine.group_by("stars", COL.spect, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.spect[k], r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + "\n" + pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join(" · ");
+};
+document.getElementById("b-con").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by chòm sao (top 10):", () => engine.group_by("stars", COL.con, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.con[k], r.counts[i]]).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  out.innerHTML = html + "\n" + pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join(" · ");
+};
+document.getElementById("b-naked").onclick = () => {
+  if (!engine) return;
+  // engine predicates are gt|lt|eq only: mag <= 6.5 = N - gt(6.5) - eq(sentinel)
+  const { r, html } = timed("filter mag ≤ 6,5 (mắt thường):", () => {
+    const gt = engine.filter_count_sum("stars", COL.mag, "gt", 6.5, 0)[0];
+    const miss = engine.filter_count_sum("stars", COL.mag, "eq", -9999, 0)[0];
+    return N - gt - miss;
+  });
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> sao thấy được bằng mắt thường.`;
+};
+document.getElementById("b-near").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter 0 < dist ≤ 10 pc:", () => {
+    const le = engine.filter_count_sum("stars", COL.dist, "lt", 10.000001, 0)[0];
+    const sol = engine.filter_count_sum("stars", COL.dist, "eq", 0, 0)[0];
+    const miss = engine.filter_count_sum("stars", COL.dist, "eq", -9999, 0)[0];
+    return le - sol - miss;
+  });
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> sao trong vòng 10 parsec quanh Mặt Trời (không tính chính Mặt Trời).`;
+};
+document.getElementById("b-lookup").onclick = () => {
+  if (!engine || !meta) return;
+  const name = document.getElementById("q").value.trim().toLowerCase();
+  const hit = meta.named.find((s) => s.name.toLowerCase() === name);
+  if (!hit) { out.textContent = "Không thấy sao có tên đó trong 549 sao có tên riêng của catalog."; return; }
+  const { r, html } = timed(`point() tra cứu ${hit.name}:`, () => ({
+    mag: engine.point("stars", hit.row, COL.mag),
+    dist: engine.point("stars", hit.row, COL.dist),
+    con: engine.point("stars", hit.row, COL.con),
+  }));
+  out.innerHTML = html + `\n<b>${hit.name}</b> — cấp sao biểu kiến ${r.mag}, khoảng cách ${r.dist} pc, chòm ${meta.con[r.con]}.`;
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ sao vẫn chạy)."; });
+</script>
+</body>
+</html>

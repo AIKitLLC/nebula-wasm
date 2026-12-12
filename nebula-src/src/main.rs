@@ -1110,6 +1110,31 @@ fn globe_self_test() {
     println!("GLOBE TEST PASS land={land} ocean={ocean} total={}", pts.len());
 }
 
+// ---- HYG Stars: native self-test over the shipped stars.bin ----
+// Contract of ../stars/gen_stars.py: exactly 20,000 points (brightest of
+// the catalog, mag ascending so auto-quality sheds the faintest first),
+// every radius in (0, 9.5], sizes in [0.03, 0.18], alpha 0.55.
+#[cfg(not(target_arch = "wasm32"))]
+fn stars_self_test() {
+    let path = std::env::var("NEBULA_STARS_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("stars.bin readable");
+    let pts = parse_points_bin(&bytes).expect("stars.bin parses");
+    assert_eq!(pts.len(), 20_000, "stars point count");
+    let mut max_r = 0.0f32;
+    for p in &pts {
+        let r = p.center.length();
+        assert!(r > 0.0 && r <= 9.51, "star radius {r}");
+        assert!((0.03..=0.18).contains(&p.size), "star size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "star alpha");
+        max_r = max_r.max(r);
+    }
+    // brightest first: the first point (Sirius, mag -1.44) has the
+    // largest size of the whole file
+    let max_size = pts.iter().map(|p| p.size).fold(0.0f32, f32::max);
+    assert!((pts[0].size - max_size).abs() < 1e-6, "brightest first");
+    println!("STARS TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 fn build_chunks(points: &[GalaxyPoint]) -> Vec<Mesh> {
     points
         .chunks(CHUNK_POINTS)
@@ -1949,6 +1974,9 @@ async fn main() {
         if std::env::var("NEBULA_GLOBE_FILE").is_ok() {
             globe_self_test();
         }
+        if std::env::var("NEBULA_STARS_FILE").is_ok() {
+            stars_self_test();
+        }
     }
 
     // LIVE player mode: the hosting page registered the rulite bridge
@@ -2048,6 +2076,7 @@ async fn main() {
     let mut live_movies = bridge::mode() == 2;
     let mut gltf_mode = false;
     let mut globe_mode = false;
+    let mut stars_mode = false;
     let (points, data_mode) = if live_movies {
         match bridge_build_points(-1) {
             Some(pts) => (pts, true),
@@ -2057,11 +2086,20 @@ async fn main() {
             }
         }
     } else {
-        // Day 10 globe mode first: a globe.bin next to the page (same
-        // record format as points.bin, sampled from real Natural Earth
-        // landmass — see ../globe/gen_globe.mjs) renders as the Earth;
-        // then Day 8 glTF; then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("globe.bin").await {
+        // HYG Stars mode first: a stars.bin next to the page (same record
+        // format as points.bin — brightest 20,000 stars of the HYG v4.4
+        // catalog at true directions, log-compressed radius; see
+        // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
+        // then the points.bin data mode; else procedural.
+        match macroquad::file::load_file("stars.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    stars_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("globe.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     globe_mode = true;
@@ -2083,6 +2121,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
         }
@@ -2206,6 +2245,11 @@ async fn main() {
     // galaxy disk — at dist 17 the visible half-height is ~7.0 and the
     // poles crop. Pull the home target back to 21 in globe mode only.
     if globe_mode {
+        t_dist = 21.0;
+    }
+    // HYG Stars: the star field is a sphere of radius 9.5 (log-compressed
+    // catalog distances) — same wide home as the globe.
+    if stars_mode {
         t_dist = 21.0;
     }
     // Day 11: audio-reactive is ON by default in globe mode only and
@@ -2740,6 +2784,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if stars_mode {
+                    "NEBULA x Stars"
                 } else if globe_mode {
                     "NEBULA x Globe"
                 } else if gltf_mode {
