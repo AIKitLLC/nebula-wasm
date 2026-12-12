@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × GSO — 1.033 vật thể quét 3D Google Scanned Objects trên rulite WASM</title>
+<meta name="description" content="Google Scanned Objects: 1.033 vật thể gia dụng được quét 3D thật, rulite WASM query trực tiếp trong trang (group_by 223 hãng, lọc model nặng / nhiều lượt tải, tra cứu theo tên); bản đồ 3D vẽ cả 1.033 vật thể theo cụm hãng do Rust + macroquad WASM vẽ.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 170px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the object map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Google Scanned Objects qua Gazebo Fuel (owner GoogleResearch), lấy 2026-12-12 — CC BY 4.0 (Google LLC); tên hãng/sản phẩm thuộc chủ sở hữu của chúng<br>
+Bản đồ: cả 1.033 vật thể (mỗi vật = 1 điểm), cụm theo 20 hãng nhiều model nhất + 1 cụm &quot;các hãng còn lại&quot; (433 vật), cỡ điểm = log dung lượng file model · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query toàn bộ 1.033 vật thể GSO ngay trong trang</h2>
+  <div>
+    <button id="b-species">Top hãng</button>
+    <button id="b-long">Model nặng ≥ 10 MB</button>
+    <button id="b-func">Tải ≥ 5.000 lượt</button>
+    <button id="b-human">Có lượt thích</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên vật thể, ví dụ bumblebee…">
+    <button id="b-lookup">Tra vật thể</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + GSO…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { brand: 1, filesize: 2, downloads: 3, likes: 4 };
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("gso_cols.bin.gz"), fetch("gso_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("gso");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("gso", rowids);
+  for (let c = 0; c < 4; c++) {
+    engine.add_column("gso", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("gso", 0);
+  const loadMs = performance.now() - t0;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> vật thể GSO vào rulite (${loadMs.toFixed(1)} ms), ` +
+    `thuộc <b>${fmt(meta.brand_distinct)}</b> hãng (${fmt(meta.brand_missing)} model không ghi hãng). Bản đồ 3D phía trên vẽ cả ${fmt(N)} vật thể. Chọn một query:`;
+}
+
+document.getElementById("b-species").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by hãng (top 10):", () => engine.group_by("gso", C.brand, 0));
+  const nameOf = {};
+  meta.brands.forEach((b, i) => { nameOf[i + 1] = b; });
+  nameOf[0] = "(không ghi hãng)";
+  const pairs = Array.from(r.keys).map((k, i) => [nameOf[k] || ("hãng " + k), r.counts[i]]).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  out.innerHTML = html + `\n${fmt(r.keys.length - 1)} hãng có model trong GSO.\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-long").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter dung lượng file ≥ 10 MB:", () =>
+    engine.filter_count_sum("gso", C.filesize, "gt", 9999999.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> model có file từ 10 MB trở lên (mesh quét chi tiết cao).`;
+};
+document.getElementById("b-func").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter lượt tải ≥ 5.000:", () =>
+    engine.filter_count_sum("gso", C.downloads, "gt", 4999.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} model đạt 5.000 lượt tải trên Gazebo Fuel.`;
+};
+document.getElementById("b-human").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter có lượt thích ≥ 1:", () =>
+    engine.filter_count_sum("gso", C.likes, "gt", 0.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> model có ít nhất 1 lượt thích trên Fuel.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách tên vật thể (27 KB gz, chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("gso_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < N && hits.length < 6; i++) {
+    const sc = sidecar[i];
+    if (sc[0].toLowerCase().includes(q) || sc[1].toLowerCase().includes(q)) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong GSO.`; return; }
+  const lines = hits.map((row) => {
+    const { r, html } = timed(`point() vật thể #${row}:`, () => ({
+      filesize: engine.point("gso", row, C.filesize), downloads: engine.point("gso", row, C.downloads),
+      likes: engine.point("gso", row, C.likes),
+    }));
+    const sc = sidecar[row];
+    return `${html}\n<b>${sc[1] || sc[0]}</b> — hãng ${sc[2] || "(không ghi)"}\nfile ${(r.filesize / 1e6).toFixed(1)} MB · ${fmt(r.downloads)} lượt tải · ${fmt(r.likes)} lượt thích · mã Fuel: ${sc[0]}`;
+  });
+  out.innerHTML = lines.join("\n\n");
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>

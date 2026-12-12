@@ -1277,6 +1277,40 @@ fn asmr_self_test() {
     println!("ASMR TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- GSO: native self-test over the shipped gso.bin ----
+// Contract of ../gso/gen_gso.py: exactly 1,033 points (every model in
+// the Fuel union list = 1 point), sizes in [0.05, 0.18], alpha 0.55,
+// colours exactly one of the 20 cluster palette colours or the grey
+// "other brands" colour, radial clamp 11.9 in the generator (bound 12).
+#[cfg(not(target_arch = "wasm32"))]
+fn gso_self_test() {
+    let path = std::env::var("NEBULA_GSO_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("gso.bin readable");
+    let pts = parse_points_bin(&bytes).expect("gso.bin parses");
+    assert_eq!(pts.len(), 1_033, "gso point count");
+    let cols: [(f32, f32, f32); 21] = [
+        (0.72, 0.84, 1.00), (1.00, 0.42, 0.72), (0.60, 0.48, 0.95), (0.55, 0.95, 0.65),
+        (1.00, 0.75, 0.35), (0.35, 0.85, 0.95), (0.95, 0.55, 0.40), (0.80, 0.95, 0.45),
+        (0.45, 0.65, 1.00), (1.00, 0.55, 0.85), (0.50, 0.90, 0.80), (0.90, 0.80, 0.55),
+        (0.65, 0.55, 1.00), (0.40, 1.00, 0.75), (1.00, 0.65, 0.45), (0.55, 0.75, 1.00),
+        (0.95, 0.85, 0.40), (0.75, 0.95, 0.55), (0.85, 0.60, 0.90), (0.60, 0.90, 1.00),
+        (0.62, 0.62, 0.68),
+    ];
+    let mut max_r = 0.0f32;
+    for p in &pts {
+        let r = p.center.length();
+        assert!(r > 0.0 && r <= 12.0, "gso radius {r}");
+        assert!((0.049..=0.181).contains(&p.size), "gso size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "gso alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "gso colour not a cluster palette colour"
+        );
+        max_r = max_r.max(r);
+    }
+    println!("GSO TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- UniProt: native self-test over the shipped uniprot.bin ----
 // Contract of ../uniprot/gen_uniprot.py: exactly 20,000 points
 // (round-robin over the top-24 organisms, longest first), sizes in
@@ -2196,6 +2230,9 @@ async fn main() {
         if std::env::var("NEBULA_UNIPROT_FILE").is_ok() {
             uniprot_self_test();
         }
+        if std::env::var("NEBULA_GSO_FILE").is_ok() {
+            gso_self_test();
+        }
     }
 
     // LIVE player mode: the hosting page registered the rulite bridge
@@ -2302,6 +2339,7 @@ async fn main() {
     let mut abo_mode = false;
     let mut asmr_mode = false;
     let mut uniprot_mode = false;
+    let mut gso_mode = false;
     let (points, data_mode) = if live_movies {
         match bridge_build_points(-1) {
             Some(pts) => (pts, true),
@@ -2316,7 +2354,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("uniprot.bin").await {
+        match macroquad::file::load_file("gso.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    gso_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("uniprot.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     uniprot_mode = true;
@@ -2394,6 +2440,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -2554,6 +2601,10 @@ async fn main() {
     }
     // UniProt: same organism-cluster field span — same home.
     if uniprot_mode {
+        t_dist = 26.0;
+    }
+    // GSO: same brand-cluster field span — same home.
+    if gso_mode {
         t_dist = 26.0;
     }
     // Day 11: audio-reactive is ON by default in globe mode only and
@@ -3088,6 +3139,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if gso_mode {
+                    "NEBULA x GSO"
                 } else if uniprot_mode {
                     "NEBULA x UniProt"
                 } else if asmr_mode {
