@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × ABO — 147.702 sản phẩm Amazon Berkeley Objects trên rulite WASM</title>
+<meta name="description" content="Toàn bộ danh mục Amazon Berkeley Objects (ABO): 147.702 listing được rulite WASM query trực tiếp trong trang (group_by 576 loại sản phẩm / 1.692 nhóm vật liệu, lọc có mô hình 3D, tra cứu point() từng sản phẩm kèm link GLB); bản đồ 3D 20.000 listing do Rust + macroquad WASM vẽ, cụm theo nhóm sản phẩm.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 170px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  #out a { color: #8fd0ff; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the product sphere cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Amazon Berkeley Objects (Amazon.com / UC Berkeley) — CC BY 4.0<br>
+Bản đồ: 20.000 listing (toàn bộ 7.960 listing có mô hình 3D trước, rồi các listing giàu thuộc tính nhất),<br>
+cụm theo 12 nhóm sản phẩm trên cầu, cỡ = số đỉnh của mô hình 3D (hoặc trọng lượng) · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query toàn bộ 147.702 listing ABO ngay trong trang</h2>
+  <div>
+    <button id="b-types">Theo loại sản phẩm</button>
+    <button id="b-mat">Theo vật liệu</button>
+    <button id="b-3d">Có mô hình 3D</button>
+    <button id="b-show">Sản phẩm 3D mẫu</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tìm theo tên, ví dụ sofa…">
+    <button id="b-lookup">Tra sản phẩm</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + ABO…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// shipped columns (abo_cols.bin): 0 row, 1 product_type, 2 brand,
+// 3 material, 4 color, 5 has_3d, 6 n_images, 7 weight_g, 8 dim_max_cm, 9 spin
+const C = { ptype: 1, brand: 2, material: 3, color: 4, has3d: 5, weight: 7 };
+const MISS = -9999;
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("abo_cols.bin.gz"), fetch("abo_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("abo");
+  const t0 = performance.now();
+  for (let c = 0; c < 10; c++) {
+    engine.add_column("abo", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("abo", 0);
+  const loadMs = performance.now() - t0;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> listing vào rulite (${loadMs.toFixed(1)} ms). ` +
+    `Bản đồ 3D phía trên vẽ ${fmt(meta.rendered)} listing. Chọn một query:`;
+}
+
+document.getElementById("b-types").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by loại sản phẩm (top 12):", () => engine.group_by("abo", C.ptype, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.product_type[k], r.counts[i]]).sort((a, b) => b[1] - a[1]).slice(0, 12);
+  out.innerHTML = html + "\n" + pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join(" · ") +
+    `\n(576 loại tất cả — phân bố lệch mạnh: riêng CELLULAR_PHONE_CASE chiếm ${fmt(meta.top_type_count)} = 44%, đuôi dài hàng trăm loại chỉ vài listing.)`;
+};
+document.getElementById("b-mat").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by vật liệu (top 10, không tính thiếu):", () => engine.group_by("abo", C.material, 0));
+  const keys = Array.from(r.keys);
+  const pairs = keys.map((k, i) => [k, r.counts[i]]).filter(([k]) => k !== 0)
+    .map(([k, v]) => [meta.material[k], v]).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  out.innerHTML = html + "\n" + pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join(" · ") +
+    `\n(Chỉ ${fmt(meta.material_present)}/${fmt(N)} listing có ghi vật liệu — 1.691 giá trị vật liệu khác nhau, nhiều biến thể viết tay.)`;
+};
+document.getElementById("b-3d").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter có mô hình 3D (has_3d = 1):", () =>
+    engine.filter_count_sum("abo", C.has3d, "eq", 1, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> listing có mô hình 3D; ${fmt(meta.models_in_csv)} trong số đó khớp bảng 3dmodels.csv (số đỉnh trung vị ${fmt(meta.model_vertices_median)}). Cả ${fmt(r)} đều nằm trong bản đồ 3D phía trên.`;
+};
+
+function showRow(row) {
+  const { r, html } = timed(`point() listing #${row}:`, () => ({
+    ptype: engine.point("abo", row, C.ptype), brand: engine.point("abo", row, C.brand),
+    material: engine.point("abo", row, C.material), color: engine.point("abo", row, C.color),
+    has3d: engine.point("abo", row, C.has3d), weight: engine.point("abo", row, C.weight),
+  }));
+  const name = sidecar ? sidecar[row][0] : "(đang tải tên…)";
+  const model = sidecar ? sidecar[row][1] : "";
+  let s = `${html}\n<b>${name || "(không có tên tiếng Anh)"}</b>\n` +
+    `Loại: ${meta.product_type[r.ptype] || "?"} · Hãng: ${meta.brand[r.brand] || "—"} · ` +
+    `Vật liệu: ${r.material ? meta.material[r.material] : "không ghi"} · Màu: ${r.color ? meta.color[r.color] : "không ghi"} · ` +
+    `Trọng lượng: ${r.weight !== MISS ? fmt(r.weight) + " g" : "không ghi"}`;
+  s += r.has3d === 1
+    ? `\nCó mô hình 3D: <a href="${meta.s3_base}${model}" target="_blank" rel="noopener">mở file GLB trên S3 của ABO ↗</a> (chỉ tải khi bấm).`
+    : `\nKhông có mô hình 3D.`;
+  out.innerHTML = s;
+}
+
+document.getElementById("b-show").onclick = async () => {
+  if (!engine || !meta) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách tên sản phẩm (3,8 MB gz, chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("abo_sidecar.json.gz")));
+  }
+  showRow(meta.showcase.row);
+};
+
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const word = document.getElementById("q").value.trim().toLowerCase();
+  if (!word) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách tên sản phẩm (3,8 MB gz, chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("abo_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < N && hits.length < 6; i++) {
+    if (sidecar[i][0].toLowerCase().includes(word)) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy sản phẩm nào có tên chứa "${word}".`; return; }
+  showRow(hits[0]);
+  if (hits.length > 1) {
+    out.innerHTML += `\nKhớp khác: ` + hits.slice(1).map((h) =>
+      `<button data-row="${h}">${sidecar[h][0].slice(0, 42)}…</button>`).join(" ");
+    out.querySelectorAll("button[data-row]").forEach((b) => {
+      b.onclick = () => showRow(Number(b.dataset.row));
+    });
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
