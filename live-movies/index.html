@@ -100,6 +100,7 @@
     <input id="titlesearch" type="search" placeholder="vd: matrix, alien…" autocomplete="off"
       style="flex:1;min-width:0;background:#101736;color:#dfe6ff;border:1px solid #26305e;border-radius:6px;padding:4px 8px;font:13px system-ui,sans-serif">
   </div>
+  <button id="copylink" style="margin-top:8px;background:#101736;color:#aebfff;border:1px solid #26305e;border-radius:6px;padding:4px 10px;font:12px system-ui,sans-serif;cursor:pointer">Sao chép link của view này</button>
   <div id="genres" style="margin-top:8px"></div>
   <div id="top10title" style="margin-top:8px;color:#aebfff;font-weight:600">Top 10 theo số votes</div>
   <div id="top10"></div>
@@ -112,6 +113,7 @@
 <script type="module">
 import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
 import { buildLayout, buildPoints, topByVotes } from "./layout.mjs";
+import { parseViewState, encodeViewState, rangeOf } from "./viewstate.mjs";
 
 const statEl = document.getElementById("querystat");
 let engine = null, totalRows = 0, bootMs = 0, lastBuildMs = 0;
@@ -125,6 +127,23 @@ let runtimeMin = 0, runtimeMax = 9999; // runtime filter (0..9999 = off); Rust r
 let viewRev = 0;   // bumped on any view-param change; Rust polls it via rulite_stat(7)
 let titlesArr = null, lastGenre = -1; // titles sidecar (row-aligned); last view built by buildFor
 let titleQuery = ""; // title substring search ("" = off); same predicate in buildPoints + topByVotes
+
+// Shareable deep link: restore the view from the URL (strictly validated
+// by viewstate.mjs — invalid values fall back to defaults), apply it to
+// the controls, and keep the URL in sync on every later change so the
+// address bar always IS the shareable link for the current view.
+const initialView = parseViewState(location.search);
+selectedGenre = initialView.genre;
+minRating = initialView.minRating;
+[eraMin, eraMax] = rangeOf(initialView.era);
+minVotes = initialView.minVotes;
+[runtimeMin, runtimeMax] = rangeOf(initialView.runtime);
+titleQuery = initialView.titleQuery;
+function syncUrl() {
+  const qs = encodeViewState({ genre: selectedGenre, minRating,
+    era: eraMin + "," + eraMax, minVotes, runtime: runtimeMin + "," + runtimeMax, titleQuery });
+  history.replaceState(null, "", qs || location.pathname);
+}
 
 // Per-view Top 10 panel: recomputed with the SAME filter predicate the
 // galaxy build uses, from the column slices already in memory. Rows are
@@ -230,7 +249,7 @@ function renderGenreButtons() {
     b.innerHTML = '<span style="width:11px;height:11px;border-radius:50%;flex:none;background:' +
       (colour ? rgb(colour) : "#8b96c9") + '"></span><span style="flex:1">' + label + '</span>' +
       '<span style="color:#8b96c9">' + count.toLocaleString("en-US") + ' phim</span>';
-    b.onclick = () => { selectedGenre = id; renderGenreButtons(); };
+    b.onclick = () => { selectedGenre = id; renderGenreButtons(); syncUrl(); };
     return b;
   };
   box.innerHTML = "";
@@ -240,32 +259,49 @@ function renderGenreButtons() {
 
 const ratingSlider = document.getElementById("minrating");
 const ratingLabel = document.getElementById("minratinglabel");
+ratingSlider.value = String(minRating);
+ratingLabel.textContent = minRating > 0 ? "★ ≥ " + minRating.toFixed(1) : "mọi rating";
+document.getElementById("era").value = eraMin + "," + eraMax;
+document.getElementById("minvotes").value = String(minVotes);
+document.getElementById("runtime").value = runtimeMin + "," + runtimeMax;
+document.getElementById("titlesearch").value = titleQuery;
+document.getElementById("copylink").addEventListener("click", async (ev) => {
+  syncUrl();
+  try { await navigator.clipboard.writeText(location.href); ev.target.textContent = "Đã chép link view này"; }
+  catch (e) { ev.target.textContent = "Hãy copy link trên thanh địa chỉ"; }
+  setTimeout(() => { ev.target.textContent = "Sao chép link của view này"; }, 2000);
+});
 ratingSlider.addEventListener("input", () => {
   minRating = parseFloat(ratingSlider.value);
   ratingLabel.textContent = minRating > 0 ? "★ ≥ " + minRating.toFixed(1) : "mọi rating";
   viewRev++; // Rust polls rulite_stat(7) and rebuilds + morphs on change
+  syncUrl();
 });
 
 document.getElementById("era").addEventListener("change", (ev) => {
   const [lo, hi] = ev.target.value.split(",").map(Number);
   eraMin = lo; eraMax = hi;
   viewRev++; // same rebuild trigger as the rating slider
+  syncUrl();
 });
 
 document.getElementById("minvotes").addEventListener("change", (ev) => {
   minVotes = Number(ev.target.value);
   viewRev++; // same rebuild trigger as the rating slider
+  syncUrl();
 });
 
 document.getElementById("titlesearch").addEventListener("input", (ev) => {
   titleQuery = ev.target.value.trim().toLowerCase();
   viewRev++; // same rebuild trigger as the other filters
+  syncUrl();
 });
 
 document.getElementById("runtime").addEventListener("change", (ev) => {
   const [lo, hi] = ev.target.value.split(",").map(Number);
   runtimeMin = lo; runtimeMax = hi;
   viewRev++; // same rebuild trigger as the rating slider
+  syncUrl();
 });
 
 loadTitles(); // parallel with engine boot; panel upgrades when it lands
