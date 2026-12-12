@@ -1135,6 +1135,32 @@ fn stars_self_test() {
     println!("STARS TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- NASA Exoplanets: native self-test over the shipped exo.bin ----
+// Contract of ../exoplanets/gen_exo.py: exactly 6,449 points (planets
+// with a measured host distance), every radius in (0, 9.5], sizes in
+// [0.03, 0.18], alpha 0.55, sorted temperate+small first — so the first
+// point is a temperate small planet: green-dominant colour, size from a
+// radius <= 2 R_earth (<= 0.05 + 0.03*ln 2 = 0.071).
+#[cfg(not(target_arch = "wasm32"))]
+fn exo_self_test() {
+    let path = std::env::var("NEBULA_EXO_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("exo.bin readable");
+    let pts = parse_points_bin(&bytes).expect("exo.bin parses");
+    assert_eq!(pts.len(), 6_449, "exo point count");
+    let mut max_r = 0.0f32;
+    for p in &pts {
+        let r = p.center.length();
+        assert!(r > 0.0 && r <= 9.51, "exo radius {r}");
+        assert!((0.03..=0.18).contains(&p.size), "exo size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "exo alpha");
+        max_r = max_r.max(r);
+    }
+    let f = &pts[0];
+    assert!(f.color.g > f.color.r && f.color.g > f.color.b, "first point temperate-green");
+    assert!(f.size <= 0.072, "first point small size {}", f.size);
+    println!("EXO TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), f.size);
+}
+
 fn build_chunks(points: &[GalaxyPoint]) -> Vec<Mesh> {
     points
         .chunks(CHUNK_POINTS)
@@ -1977,6 +2003,9 @@ async fn main() {
         if std::env::var("NEBULA_STARS_FILE").is_ok() {
             stars_self_test();
         }
+        if std::env::var("NEBULA_EXO_FILE").is_ok() {
+            exo_self_test();
+        }
     }
 
     // LIVE player mode: the hosting page registered the rulite bridge
@@ -2077,6 +2106,7 @@ async fn main() {
     let mut gltf_mode = false;
     let mut globe_mode = false;
     let mut stars_mode = false;
+    let mut exo_mode = false;
     let (points, data_mode) = if live_movies {
         match bridge_build_points(-1) {
             Some(pts) => (pts, true),
@@ -2091,7 +2121,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("stars.bin").await {
+        match macroquad::file::load_file("exo.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    exo_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("stars.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     stars_mode = true;
@@ -2121,6 +2159,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -2250,6 +2289,10 @@ async fn main() {
     // HYG Stars: the star field is a sphere of radius 9.5 (log-compressed
     // catalog distances) — same wide home as the globe.
     if stars_mode {
+        t_dist = 21.0;
+    }
+    // NASA Exoplanets: same 9.5-radius log-distance sphere — same home.
+    if exo_mode {
         t_dist = 21.0;
     }
     // Day 11: audio-reactive is ON by default in globe mode only and
@@ -2784,6 +2827,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if exo_mode {
+                    "NEBULA x Exoplanets"
                 } else if stars_mode {
                     "NEBULA x Stars"
                 } else if globe_mode {

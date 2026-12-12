@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Exoplanets — 6.477 hành tinh NASA trên rulite WASM</title>
+<meta name="description" content="Bản đồ ngoại hành tinh từ NASA Exoplanet Archive: 6.449 hành tinh ở hướng RA/Dec thật của sao chủ do Rust + macroquad WASM vẽ, toàn bộ catalog 6.477 hành tinh được rulite WASM query trực tiếp trong trang.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 170px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the exoplanet map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: NASA Exoplanet Archive (NExScI/Caltech-IPAC) · public domain<br>
+6.449 hành tinh ở hướng RA/Dec thật của sao chủ, bán kính nén log theo khoảng cách;<br>
+màu = nhiệt độ cân bằng (xanh lá = ôn hoà 200–320 K), cỡ = bán kính hành tinh;<br>
+hành tinh cùng một sao chủ được tách nhẹ theo khoảng cách quỹ đạo (minh hoạ) · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query toàn catalog 6.477 hành tinh ngay trong trang</h2>
+  <div>
+    <button id="b-method">Theo phương pháp phát hiện</button>
+    <button id="b-decade">Theo thập kỷ</button>
+    <button id="b-temp">Vùng ôn hoà 200–320 K</button>
+    <button id="b-tempsmall">Ôn hoà + nhỏ (≤2 R⊕)</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" list="named" placeholder="Tên hành tinh, ví dụ 51 Peg b…">
+    <datalist id="named"></datalist>
+    <button id="b-lookup">Tra cứu</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + catalog…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0;
+const COL = { rowid: 0, host: 1, method: 2, year: 3, orbper: 4, rade: 5, bmasse: 6, eqt: 7, dist: 8 };
+const MISS = -9999;
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([
+    (async () => {
+      const blob = await (await fetch("exo_cols.bin.gz")).blob();
+      const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+      return new Response(stream).arrayBuffer();
+    })(),
+    fetch("exo_meta.json"),
+  ]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("planets");
+  const t0 = performance.now();
+  for (let c = 0; c < 9; c++) {
+    engine.add_column("planets", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("planets", 0);
+  const loadMs = performance.now() - t0;
+  const dl = document.getElementById("named");
+  for (const p of meta.planets) {
+    const o = document.createElement("option");
+    o.value = p.name;
+    dl.appendChild(o);
+  }
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> hành tinh vào rulite (${loadMs.toFixed(1)} ms). ` +
+    `Bản đồ 3D phía trên vẽ ${fmt(meta.rendered)} hành tinh có khoảng cách đo được, ` +
+    `trong đó <b>${fmt(meta.temperate_small)}</b> hành tinh ôn hoà + nhỏ. Chọn một query:`;
+}
+
+document.getElementById("b-method").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by phương pháp phát hiện:", () => engine.group_by("planets", COL.method, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.methods[k], r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + "\n" + pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join(" · ");
+};
+document.getElementById("b-decade").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by năm phát hiện (gộp thập kỷ ở JS):", () => engine.group_by("planets", COL.year, 0));
+  const dec = {};
+  Array.from(r.keys).forEach((y, i) => {
+    if (y === MISS) return;
+    const d = Math.floor(y / 10) * 10;
+    dec[d] = (dec[d] || 0) + r.counts[i];
+  });
+  const pairs = Object.entries(dec).sort((a, b) => a[0] - b[0]);
+  out.innerHTML = html + "\n" + pairs.map(([k, v]) => `${k}s: ${fmt(v)}`).join(" · ");
+};
+document.getElementById("b-temp").onclick = () => {
+  if (!engine) return;
+  // engine predicates are gt|lt|eq only: in [200,320] = N - gt(320) - lt(200);
+  // the -9999 sentinel lands only in the lt-200 bucket, so the partition is exact.
+  const { r, html } = timed("filter nhiệt độ cân bằng 200–320 K:", () => {
+    const gt = engine.filter_count_sum("planets", COL.eqt, "gt", 320, 0)[0];
+    const lt = engine.filter_count_sum("planets", COL.eqt, "lt", 200, 0)[0];
+    return N - gt - lt;
+  });
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> hành tinh trong vùng ôn hoà 200–320 K.`;
+};
+document.getElementById("b-tempsmall").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("quét 2 cột eqt + rade (ôn hoà và ≤2 R⊕):", () => {
+    const eqt = engine.slice_values("planets", 0, N, COL.eqt);
+    const rade = engine.slice_values("planets", 0, N, COL.rade);
+    let n = 0;
+    for (let i = 0; i < N; i++) {
+      if (eqt[i] >= 200 && eqt[i] <= 320 && rade[i] !== MISS && rade[i] <= 2.0) n++;
+    }
+    return n;
+  });
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> hành tinh vừa ôn hoà vừa nhỏ — nhóm giống Trái Đất nhất trong catalog.`;
+};
+document.getElementById("b-lookup").onclick = () => {
+  if (!engine || !meta) return;
+  const name = document.getElementById("q").value.trim().toLowerCase();
+  const hit = meta.planets.find((p) => p.name.toLowerCase() === name);
+  if (!hit) { out.textContent = "Không thấy hành tinh có tên đó trong catalog."; return; }
+  const { r, html } = timed(`point() tra cứu ${hit.name}:`, () => ({
+    orbper: engine.point("planets", hit.row, COL.orbper),
+    rade: engine.point("planets", hit.row, COL.rade),
+    eqt: engine.point("planets", hit.row, COL.eqt),
+    dist: engine.point("planets", hit.row, COL.dist),
+    method: engine.point("planets", hit.row, COL.method),
+    year: engine.point("planets", hit.row, COL.year),
+  }));
+  const show = (v, unit) => (v === MISS ? "chưa đo" : `${v}${unit}`);
+  out.innerHTML = html + `\n<b>${hit.name}</b> (sao chủ ${hit.host}) — phát hiện ${r.year === MISS ? "?" : r.year} bằng ${meta.methods[r.method]}; ` +
+    `chu kỳ quỹ đạo ${show(r.orbper, " ngày")}; bán kính ${show(r.rade, " R⊕")}; nhiệt độ cân bằng ${show(r.eqt, " K")}; khoảng cách ${show(r.dist, " pc")}.`;
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ hành tinh vẫn chạy)."; });
+</script>
+</body>
+</html>
