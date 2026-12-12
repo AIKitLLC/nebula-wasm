@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEBULA Player STREAM — video 32 giây stream theo cửa sổ từ rulite WASM</title>
+<style>
+  body { background:#0b0b14; color:#e8e8f2; font-family:system-ui, sans-serif; margin:0; padding:24px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:#9a9ab5; font-size:13px; margin-bottom:16px; max-width:768px; line-height:1.6; }
+  .badge { display:inline-block; background:#1d5a7a; color:#fff; font-size:12px; font-weight:700;
+           padding:3px 8px; border-radius:4px; vertical-align:middle; margin-left:8px; }
+  canvas { width:768px; max-width:100%; height:auto; image-rendering:pixelated;
+           background:#000; border:1px solid #333; display:block; }
+  .row { display:flex; gap:8px; align-items:center; margin:12px 0; flex-wrap:wrap; max-width:768px; }
+  button { background:#2a2a44; color:#fff; border:1px solid #555; border-radius:6px;
+           padding:8px 16px; font-size:15px; cursor:pointer; }
+  button:hover { background:#3a3a5c; }
+  input[type=range] { flex:1; min-width:200px; }
+  .mono { font-family:ui-monospace, monospace; font-size:13px; }
+  .stats { background:#141422; border:1px solid #2a2a44; border-radius:8px; padding:12px 16px;
+           margin-top:12px; max-width:768px; line-height:1.7; }
+  .stats b { color:#b9a7ff; }
+  .note { color:#9a9ab5; font-size:13px; max-width:768px; line-height:1.6; margin-top:12px; }
+  .err { color:#ff8080; }
+</style>
+</head>
+<body>
+<h1>NEBULA Player — streaming theo cửa sổ <span class="badge">STREAM</span></h1>
+<div class="sub">Clip <b>32 giây</b> (640 frame, 256×144, 20 fps) lưu trong rulite dưới dạng 16 cửa sổ 2 giây.
+Trang chỉ nạp cửa sổ đang phát (+ prefetch cửa sổ kế), mỗi cửa sổ là một Engine rulite riêng;
+cửa sổ cũ bị giải phóng — bộ nhớ bị chặn ở tối đa 2 Engine. Mọi frame vẫn là 1 query
+<span class="mono">slice_u16</span> lúc phát/seek. So với Player LIVE (nạp cả clip 8 giây một lần),
+đây là câu trả lời cho dataset dài hơn 8 giây.</div>
+<canvas id="cv" width="256" height="144"></canvas>
+<div class="row">
+  <button id="playBtn">▶ Play</button>
+  <input id="seek" type="range" min="0" max="639" step="1" value="0">
+  <span class="mono" id="tc">frame 0/640 · 0.00s / 32.00s</span>
+</div>
+<div class="stats mono" id="stats">Đang tải manifest + cửa sổ 0…</div>
+<div class="note">
+  <b>Số thật:</b> cửa sổ đầu trên đường truyền = <b>142.675 B</b> (gzip) thay vì 2.300.293 B nếu nạp cả
+  16 cửa sổ — byte khởi đầu giảm <b>16,1×</b>; toàn clip dạng cột u16 thô là 47.186.048 B.
+  Trung thực như các trang trước: đây là cơ sở dữ liệu khung hình truy vấn ngẫu nhiên được, không phải
+  codec nén — MP4 của cùng clip là 1.013.166 B. Chi tiết đo: compare.html §44.<br>
+  <a href="../" style="color:#8fb4ff">← Trang chính</a> ·
+  <a href="../live/" style="color:#8fb4ff">Player LIVE (nạp cả clip)</a> ·
+  <a href="../compare.html" style="color:#8fb4ff">So sánh &amp; quyết định kỹ thuật ↗</a>
+</div>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const W = 256, H = 144, PX = W * H, FPS = 20, FRAMES = 640, WIN = 40, NWIN = 16, MAXCACHE = 2;
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+const img = ctx.createImageData(W, H);
+const px = img.data;
+const playBtn = document.getElementById("playBtn");
+const seek = document.getElementById("seek");
+const tc = document.getElementById("tc");
+const statsEl = document.getElementById("stats");
+
+let manifest = null, playing = false, frame = 0, lastTick = 0, busy = false;
+const cache = new Map();       // winIdx -> Engine (insertion order = LRU)
+const loading = new Map();     // winIdx -> Promise<Engine>
+let wireLoaded = 0, windowsLoaded = 0, lastLoadMs = 0, bootMs = 0;
+let sliceTimes = [];
+
+const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
+
+async function fetchWindowBuffer(idx) {
+  const info = manifest.windows[idx];
+  if (!("DecompressionStream" in window)) throw new Error("trình duyệt thiếu DecompressionStream để giải nén cửa sổ");
+  const blob = await (await fetch(info.file)).blob();
+  wireLoaded += blob.size;
+  return await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+}
+
+async function ensureWindow(idx) {
+  if (cache.has(idx)) { const e = cache.get(idx); cache.delete(idx); cache.set(idx, e); return e; }
+  if (loading.has(idx)) return loading.get(idx);
+  const p = (async () => {
+    const t0 = performance.now();
+    const buf = await fetchWindowBuffer(idx);
+    const n = Number(new DataView(buf).getBigUint64(0, true));
+    const eng = new Engine();
+    eng.create_table("clip");
+    eng.add_column_u16("clip", new Uint16Array(buf, 8, n));
+    if (eng.row_count("clip") !== WIN * PX) throw new Error("row count mismatch win " + idx);
+    lastLoadMs = performance.now() - t0;
+    windowsLoaded++;
+    cache.set(idx, eng);
+    // Evict least-recently-used engines beyond the bound, never the one just loaded.
+    while (cache.size > MAXCACHE) {
+      const oldest = cache.keys().next().value;
+      if (oldest === idx) break;
+      cache.get(oldest).free();
+      cache.delete(oldest);
+    }
+    loading.delete(idx);
+    return eng;
+  })();
+  loading.set(idx, p);
+  return p;
+}
+
+function rgb565ToRgba(u16) {
+  for (let i = 0; i < PX; i++) {
+    const v = u16[i], o = i * 4;
+    px[o]     = ((v >> 11) & 31) * 255 / 31;
+    px[o + 1] = ((v >> 5) & 63) * 255 / 63;
+    px[o + 2] = (v & 31) * 255 / 31;
+    px[o + 3] = 255;
+  }
+}
+
+async function drawFrame(f) {
+  const w = Math.floor(f / WIN), local = f % WIN;
+  const eng = await ensureWindow(w);
+  const t0 = performance.now();
+  const u16 = eng.slice_u16("clip", local * PX, PX, 0);
+  sliceTimes.push(performance.now() - t0);
+  if (sliceTimes.length > 60) sliceTimes.shift();
+  rgb565ToRgba(u16);
+  ctx.putImageData(img, 0, 0);
+  tc.textContent = `frame ${f + 1}/${FRAMES} · ${(f / FPS).toFixed(2)}s / 32.00s · cửa sổ ${w + 1}/${NWIN}`;
+  statsEl.innerHTML =
+    `cửa sổ đã nạp: <b>${windowsLoaded}</b> · wire đã tải: <b>${wireLoaded.toLocaleString("en-US")} B</b> ` +
+    `(toàn clip nếu nạp hết: 2.300.293 B gz)<br>` +
+    `Engine đang giữ trong bộ nhớ: <b>${cache.size}</b> / tối đa ${MAXCACHE} · nạp cửa sổ gần nhất: <b>${lastLoadMs.toFixed(0)} ms</b><br>` +
+    `query <b>slice_u16</b>: median(${sliceTimes.length}) <b>${median(sliceTimes).toFixed(3)} ms/frame</b> · boot (manifest + cửa sổ 0): <b>${bootMs.toFixed(0)} ms</b>`;
+  // Prefetch the next window once we are in the second half of this one.
+  if (local >= WIN / 2 && w + 1 < NWIN && !cache.has(w + 1) && !loading.has(w + 1)) {
+    ensureWindow(w + 1).catch((e) => console.error(e));
+  }
+}
+
+async function tick(ts) {
+  if (!playing) return;
+  if (!busy && ts - lastTick >= 1000 / FPS) {
+    busy = true;
+    lastTick = ts;
+    frame = (frame + 1) % FRAMES;
+    seek.value = frame;
+    await drawFrame(frame);
+    busy = false;
+  }
+  requestAnimationFrame(tick);
+}
+
+playBtn.onclick = () => {
+  playing = !playing;
+  playBtn.textContent = playing ? "⏸ Pause" : "▶ Play";
+  if (playing) { lastTick = performance.now(); requestAnimationFrame(tick); }
+};
+seek.oninput = async () => { frame = +seek.value; await drawFrame(frame); };
+
+try {
+  const t0 = performance.now();
+  await init();
+  manifest = await (await fetch("manifest.json")).json();
+  if (manifest.frames !== FRAMES || manifest.windows.length !== NWIN) throw new Error("manifest mismatch");
+  await drawFrame(0);
+  bootMs = performance.now() - t0;
+  await drawFrame(0);
+} catch (err) {
+  statsEl.innerHTML = `<span class="err">Không khởi động được streaming player: ${err.message}</span>`;
+  console.error(err);
+}
+</script>
+</body>
+</html>

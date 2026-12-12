@@ -407,6 +407,19 @@
   </table>
   <p class="note"><b>Kiểm chứng:</b> <code>test/ocr-regions.test.mjs</code> <b>ALL PASS</b> (8 assert synthetic: gom vùng/bỏ nhiễu/đệm/clip mép/cổng tỉ lệ đổi; trên 2 clip bench thật qua đúng đường codec + chapters đã ship: mọi vùng trong khung, tổng diện tích vùng <b>266.304 px so với 388.800 px</b> nếu re-OCR toàn khung cho cùng các chapter — <b>tiết kiệm 122.496 px = 31,5%</b> chi phí OCR). Regression: <code>test/scroll.test.mjs</code> (RDB3) vẫn ALL PASS, số giữ nguyên từng byte. Extension zip rebuilt <b>36.931 B</b> (thêm <code>src/ocr-regions.js</code>, manifest 0.4.0; vẫn không kèm tesseract ~30 MB nên bản zip báo OCR unavailable như cũ). Giới hạn không đổi: bằng chứng end-to-end trong Chrome thật vẫn cần Tony nạp extension một lần — planner + wiring đã kiểm chứng ở Node, lượt OCR trong extension thật chưa.</p>
 
+<h2>44. Player STREAM — streaming theo cửa sổ cho clip dài hơn 8 giây (2026-12-11)</h2>
+  <p>Khép backlog "streaming &gt;8 s cho player". Player LIVE (§13) nạp <b>cả</b> clip 8 giây (11.796.488 B cột u16) vào một Engine trước khi phát — cách đó không scale theo độ dài. Trang <code>stream/</code> mới dùng clip <b>32 giây</b> (640 frame testsrc2, 256×144, 20 fps) chia thành <b>16 cửa sổ 2 giây</b>; mỗi cửa sổ là một file <code>.u16col.gz</code> độc lập và một <b>Engine rulite riêng</b>: trang chỉ nạp cửa sổ đang phát, prefetch cửa sổ kế ở nửa sau cửa sổ hiện tại, và <code>free()</code> Engine bị evict — <b>bộ nhớ bị chặn ở tối đa 2 Engine</b> (2 × 1.474.560 rows). Mọi frame vẫn là 1 query <code>slice_u16</code> lúc phát/seek; seek sang cửa sổ đã evict thì nạp lại cửa sổ đó. Trang JS thuần trên rulite pkg-web đã ship — không đổi một byte Rust/wasm nào.</p>
+  <table>
+    <tr><th>Đại lượng</th><th>Số đo</th></tr>
+    <tr><td>Wire khởi đầu (chỉ cửa sổ 0)</td><td class="num"><b>142.675 B gz</b></td></tr>
+    <tr><td>Wire nếu nạp cả 16 cửa sổ</td><td class="num">2.300.293 B gz — khởi đầu giảm <b>16,1×</b></td></tr>
+    <tr><td>Toàn clip dạng cột u16 thô</td><td class="num">47.186.048 B (16 × 2.949.128 B)</td></tr>
+    <tr><td>Nạp 1 cửa sổ (gunzip + add_column_u16, Node median)</td><td class="num">3,7 ms (max 59,6 ms trên VM đang tải)</td></tr>
+    <tr><td>slice_u16 khi phát tuần tự (Node median)</td><td class="num">0,015 ms/frame</td></tr>
+    <tr><td>MP4 cùng clip (tham chiếu trung thực)</td><td class="num">1.013.166 B — cơ sở dữ liệu khung hình truy vấn ngẫu nhiên vẫn không phải codec nén</td></tr>
+  </table>
+  <p class="note"><b>Kiểm chứng:</b> harness <code>stream/test_stream.mjs</code> <b>ALL PASS (102 checks)</b> — phát tuần tự 640 frame nạp đúng 16 cửa sổ, cache không bao giờ vượt 2 Engine, seek về frame 0 sau khi cửa sổ 0 bị evict nạp lại đúng 1 lần, frame qua <code>slice_u16</code> khớp từng giá trị với tham chiếu chuyển đổi độc lập ở mọi frame mẫu (mỗi 37 frame + mọi frame biên cửa sổ). Riêng các file cửa sổ được đối chiếu byte-exact với tham chiếu Python/numpy độc lập ở 8 frame xuyên cửa sổ (<code>stream/verify_ref.py</code>). Không claim FPS trình duyệt — trang là canvas 2D + query live, cùng giới hạn đo như video-live §9.</p>
+
   <p class="sub" style="margin-top:42px">Mã nguồn demo: thư mục <code>nebula-src/</code> trong <a href="https://github.com/AIKitLLC/nebula-wasm">repo GitHub</a> · Bản wasm hiện tại: 575.526 B raw (wasm-opt -Oz) · Trang này là tài liệu sống, cập nhật cùng mỗi quyết định kỹ thuật có chấm điểm.</p>
 </main>
 </body>

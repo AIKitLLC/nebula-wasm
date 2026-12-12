@@ -1,0 +1,107 @@
+{
+ "width": 256,
+ "height": 144,
+ "fps": 20,
+ "frames": 640,
+ "windowFrames": 40,
+ "windows": [
+  {
+   "file": "win_00.u16col.gz",
+   "raw": 2949128,
+   "gz": 142675,
+   "rows": 1474560
+  },
+  {
+   "file": "win_01.u16col.gz",
+   "raw": 2949128,
+   "gz": 144051,
+   "rows": 1474560
+  },
+  {
+   "file": "win_02.u16col.gz",
+   "raw": 2949128,
+   "gz": 144063,
+   "rows": 1474560
+  },
+  {
+   "file": "win_03.u16col.gz",
+   "raw": 2949128,
+   "gz": 144977,
+   "rows": 1474560
+  },
+  {
+   "file": "win_04.u16col.gz",
+   "raw": 2949128,
+   "gz": 135810,
+   "rows": 1474560
+  },
+  {
+   "file": "win_05.u16col.gz",
+   "raw": 2949128,
+   "gz": 145154,
+   "rows": 1474560
+  },
+  {
+   "file": "win_06.u16col.gz",
+   "raw": 2949128,
+   "gz": 144397,
+   "rows": 1474560
+  },
+  {
+   "file": "win_07.u16col.gz",
+   "raw": 2949128,
+   "gz": 146828,
+   "rows": 1474560
+  },
+  {
+   "file": "win_08.u16col.gz",
+   "raw": 2949128,
+   "gz": 144298,
+   "rows": 1474560
+  },
+  {
+   "file": "win_09.u16col.gz",
+   "raw": 2949128,
+   "gz": 145106,
+   "rows": 1474560
+  },
+  {
+   "file": "win_10.u16col.gz",
+   "raw": 2949128,
+   "gz": 136481,
+   "rows": 1474560
+  },
+  {
+   "file": "win_11.u16col.gz",
+   "raw": 2949128,
+   "gz": 145223,
+   "rows": 1474560
+  },
+  {
+   "file": "win_12.u16col.gz",
+   "raw": 2949128,
+   "gz": 145553,
+   "rows": 1474560
+  },
+  {
+   "file": "win_13.u16col.gz",
+   "raw": 2949128,
+   "gz": 146561,
+   "rows": 1474560
+  },
+  {
+   "file": "win_14.u16col.gz",
+   "raw": 2949128,
+   "gz": 144076,
+   "rows": 1474560
+  },
+  {
+   "file": "win_15.u16col.gz",
+   "raw": 2949128,
+   "gz": 145040,
+   "rows": 1474560
+  }
+ ],
+ "totalRaw": 47186048,
+ "totalGz": 2300293
+}
