@@ -1168,6 +1168,39 @@ fn chess_self_test() {
     println!("CHESS TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- WordNet: native self-test over the shipped wordnet.bin ----
+// Contract of ../wordnet/gen_wordnet.py: exactly 20,000 points (the
+// most-connected synsets of WordNet 3.0), sizes in [0.03, 0.16], alpha
+// 0.55, colours exactly one of the four part-of-speech colours, cluster
+// centres on a Fibonacci-sphere shell (centres at 8.2, jitter sigma
+// <= 0.89; bound 12 as in the chess contract).
+#[cfg(not(target_arch = "wasm32"))]
+fn wordnet_self_test() {
+    let path = std::env::var("NEBULA_WORDNET_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("wordnet.bin readable");
+    let pts = parse_points_bin(&bytes).expect("wordnet.bin parses");
+    assert_eq!(pts.len(), 20_000, "wordnet point count");
+    let cols: [(f32, f32, f32); 4] = [
+        (0.72, 0.84, 1.0),
+        (1.0, 0.42, 0.72),
+        (0.60, 0.48, 0.95),
+        (0.55, 0.95, 0.65),
+    ];
+    let mut max_r = 0.0f32;
+    for p in &pts {
+        let r = p.center.length();
+        assert!(r > 0.0 && r <= 12.0, "wordnet radius {r}");
+        assert!((0.03..=0.161).contains(&p.size), "wordnet size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "wordnet alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "wordnet colour not a POS colour"
+        );
+        max_r = max_r.max(r);
+    }
+    println!("WORDNET TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- NASA Exoplanets: native self-test over the shipped exo.bin ----
 // Contract of ../exoplanets/gen_exo.py: exactly 6,449 points (planets
 // with a measured host distance), every radius in (0, 9.5], sizes in
@@ -2042,6 +2075,9 @@ async fn main() {
         if std::env::var("NEBULA_CHESS_FILE").is_ok() {
             chess_self_test();
         }
+        if std::env::var("NEBULA_WORDNET_FILE").is_ok() {
+            wordnet_self_test();
+        }
     }
 
     // LIVE player mode: the hosting page registered the rulite bridge
@@ -2144,6 +2180,7 @@ async fn main() {
     let mut stars_mode = false;
     let mut exo_mode = false;
     let mut chess_mode = false;
+    let mut wordnet_mode = false;
     let (points, data_mode) = if live_movies {
         match bridge_build_points(-1) {
             Some(pts) => (pts, true),
@@ -2158,7 +2195,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("chess.bin").await {
+        match macroquad::file::load_file("wordnet.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    wordnet_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("chess.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     chess_mode = true;
@@ -2204,6 +2249,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -2344,6 +2390,10 @@ async fn main() {
     // Lichess Chess: cluster field spans ~11 units across — pull home
     // back a touch so edge clusters are not cropped.
     if chess_mode {
+        t_dist = 26.0;
+    }
+    // WordNet: same lexfile-cluster field span as chess — same home.
+    if wordnet_mode {
         t_dist = 26.0;
     }
     // Day 11: audio-reactive is ON by default in globe mode only and
@@ -2878,6 +2928,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if wordnet_mode {
+                    "NEBULA x WordNet"
                 } else if chess_mode {
                     "NEBULA x Chess"
                 } else if exo_mode {

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × WordNet — 117.659 synset trên rulite WASM</title>
+<meta name="description" content="Toàn bộ WordNet 3.0: 117.659 synset được rulite WASM query trực tiếp trong trang (group_by từ loại/tệp từ vựng, độ sâu cây hypernym, tra cứu theo từ); bản đồ 3D 20.000 synset liên kết nhiều nhất do Rust + macroquad WASM vẽ, cụm theo tệp từ vựng, màu theo từ loại.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 170px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the word web cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: WordNet 3.0 (Princeton University) — giấy phép WordNet, giữ nguyên thông báo bản quyền trong mã nguồn dữ liệu<br>
+Bản đồ: 20.000 synset liên kết nhiều nhất, cụm theo tệp từ vựng trên cầu, màu = từ loại<br>
+(danh từ xanh băng · động từ hồng · tính từ tím · trạng từ xanh lá), cỡ = số liên kết hypernym/hyponym · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query toàn bộ 117.659 synset WordNet ngay trong trang</h2>
+  <div>
+    <button id="b-pos">Theo từ loại</button>
+    <button id="b-lex">Top tệp từ vựng</button>
+    <button id="b-deep">Sâu ≥ 10 trong cây</button>
+    <button id="b-rich">≥ 5 từ đồng nghĩa</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Một từ tiếng Anh, ví dụ dog…">
+    <button id="b-lookup">Tra synset</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + WordNet…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { pos: 1, lexfile: 2, nlem: 3, depth: 4, hyper: 5, hypo: 6 };
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("wordnet_cols.bin.gz"), fetch("wordnet_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("wn");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("wn", rowids);
+  for (let c = 0; c < 7; c++) {
+    engine.add_column("wn", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("wn", 0);
+  const loadMs = performance.now() - t0;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> synset vào rulite (${loadMs.toFixed(1)} ms). ` +
+    `Bản đồ 3D phía trên vẽ ${fmt(meta.rendered)} synset liên kết nhiều nhất. Chọn một query:`;
+}
+
+document.getElementById("b-pos").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by từ loại:", () => engine.group_by("wn", C.pos, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.pos[k], r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + "\n" + pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join(" · ");
+};
+document.getElementById("b-lex").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by tệp từ vựng (top 10):", () => engine.group_by("wn", C.lexfile, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.lexfile[k], r.counts[i]]).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  out.innerHTML = html + "\n" + pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join(" · ");
+};
+document.getElementById("b-deep").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter độ sâu hypernym ≥ 10:", () =>
+    engine.filter_count_sum("wn", C.depth, "gt", 9.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> synset nằm ở độ sâu ≥ 10 trong cây phân loại (sâu nhất: 19).`;
+};
+document.getElementById("b-rich").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter ≥ 5 từ trong synset:", () =>
+    engine.filter_count_sum("wn", C.nlem, "gt", 4.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> synset có từ 5 từ đồng nghĩa trở lên.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const word = document.getElementById("q").value.trim().toLowerCase();
+  if (!word) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách từ + định nghĩa (4,0 MB gz, chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("wordnet_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < N && hits.length < 6; i++) {
+    if (sidecar[i][0].split(", ").includes(word)) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy từ "${word}" trong WordNet 3.0.`; return; }
+  const lines = hits.map((row) => {
+    const { r, html } = timed(`point() synset #${row}:`, () => ({
+      pos: engine.point("wn", row, C.pos), depth: engine.point("wn", row, C.depth),
+      hyper: engine.point("wn", row, C.hyper), hypo: engine.point("wn", row, C.hypo),
+    }));
+    return `${html}\n<b>${sidecar[row][0]}</b> (${meta.pos[r.pos]}, sâu ${r.depth}, ` +
+      `${r.hyper} hypernym · ${r.hypo} hyponym) — ${sidecar[row][1]}`;
+  });
+  out.innerHTML = lines.join("\n\n");
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
