@@ -38,6 +38,7 @@ cửa sổ cũ bị giải phóng — bộ nhớ bị chặn ở tối đa 2 Eng
   <input id="seek" type="range" min="0" max="639" step="1" value="0">
   <span class="mono" id="tc">frame 0/640 · 0.00s / 32.00s</span>
 </div>
+<canvas id="brightChart" width="768" height="84" style="width:768px;height:84px;image-rendering:auto;margin-top:12px"></canvas>
 <div class="stats mono" id="stats">Đang tải manifest + cửa sổ 0…</div>
 <div class="note">
   <b>Số thật:</b> cửa sổ đầu trên đường truyền = <b>142.675 B</b> (gzip) thay vì 2.300.293 B nếu nạp cả
@@ -115,6 +116,24 @@ function rgb565ToRgba(u16) {
   }
 }
 
+const chart = document.getElementById("brightChart");
+const cctx = chart.getContext("2d");
+function drawChart(curSec) {
+  const B = manifest && manifest.brightnessPerSecond;
+  if (!B) return;
+  const Wc = chart.width, Hc = chart.height, pad = 6;
+  const lo = Math.min(...B) - 4, hi = Math.max(...B) + 4;
+  cctx.fillStyle = "#141422"; cctx.fillRect(0, 0, Wc, Hc);
+  const bw = (Wc - pad * 2) / B.length;
+  for (let s = 0; s < B.length; s++) {
+    const bh = ((B[s] - lo) / (hi - lo)) * (Hc - 28);
+    cctx.fillStyle = s === curSec ? "#ffd76a" : "#5a4a9a";
+    cctx.fillRect(pad + s * bw + 1, Hc - 18 - bh, bw - 2, bh);
+  }
+  cctx.fillStyle = "#9a9ab5"; cctx.font = "11px ui-monospace, monospace";
+  cctx.fillText(`do sang trung binh/giay (Rec.709, 0-255): giay ${curSec + 1} = ${B[curSec].toFixed(2)} · min ${Math.min(...B).toFixed(1)} · max ${Math.max(...B).toFixed(1)} — clip testsrc2 gan nhu phang, ghi trung thuc`, pad, Hc - 4);
+}
+
 async function drawFrame(f) {
   const w = Math.floor(f / WIN), local = f % WIN;
   const eng = await ensureWindow(w);
@@ -124,6 +143,7 @@ async function drawFrame(f) {
   if (sliceTimes.length > 60) sliceTimes.shift();
   rgb565ToRgba(u16);
   ctx.putImageData(img, 0, 0);
+  drawChart(Math.floor(f / FPS));
   tc.textContent = `frame ${f + 1}/${FRAMES} · ${(f / FPS).toFixed(2)}s / 32.00s · cửa sổ ${w + 1}/${NWIN}`;
   statsEl.innerHTML =
     `cửa sổ đã nạp: <b>${windowsLoaded}</b> · wire đã tải: <b>${wireLoaded.toLocaleString("en-US")} B</b> ` +
