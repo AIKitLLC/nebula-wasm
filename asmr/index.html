@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × ASMR — 240 clip trigger FSD50K trên rulite WASM, nghe bằng HRTF near-field</title>
+<meta name="description" content="Demo NGHE đầu tiên của NEBULA: lát ASMR/trigger của FSD50K (240 clip Freesound CC0/CC BY) được rulite WASM query trực tiếp trong trang; bản đồ 3D 240 clip theo 20 lớp âm thanh; phát click-to-play Opus và chế độ HRTF near-field (Aalto, CC BY 4.0) render trực tiếp trong trang bằng ConvolverNode.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 460px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button, #panel select {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel button.playing { background: #2c5e3a; border-color: #3f8f57; }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 26vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  #clips { margin-top: 6px; max-height: 22vh; overflow-y: auto; }
+  #player { margin-top: 8px; display: none; }
+  #player audio { width: 100%; height: 32px; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the sound map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: FSD50K (Fonseca et al.) — lát trigger chỉ gồm clip Freesound CC0 / CC BY 3.0<br>
+Bản đồ: 240 clip, cụm theo 20 lớp âm thanh trên cầu, cỡ = thời lượng clip · kéo để xoay<br>
+Âm thanh: không tự phát — bấm clip để nghe; nên dùng tai nghe</div>
+<div id="panel">
+  <h2>rulite LIVE — query 240 clip ASMR/trigger ngay trong trang</h2>
+  <div>
+    <button id="b-class">Theo lớp âm thanh</button>
+    <button id="b-lic">Theo licence</button>
+    <button id="b-bright">Âm sáng (centroid &gt; 4 kHz)</button>
+  </div>
+  <div style="margin-top:6px">
+    <select id="sel-class"></select>
+    <button id="b-hrtf">HRTF near-field: tắt</button>
+  </div>
+  <div id="clips"></div>
+  <div id="player">
+    <div id="nowplaying"></div>
+    <audio id="au" controls preload="none"></audio>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu clip…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const clipsEl = document.getElementById("clips");
+const playerEl = document.getElementById("player");
+const au = document.getElementById("au");
+const nowEl = document.getElementById("nowplaying");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null, rowsByClass = {};
+// shipped columns (asmr_cols.bin): 0 fname, 1 licence, 2 primary_class,
+// 3 n_labels, 4 duration_s, 5 rms_db, 6 zcr, 7 centroid_hz, 8 wav_bytes
+const C = { lic: 1, cls: 2, dur: 4, cent: 7 };
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+// ---------- HRTF near-field (Aalto NF_LIB_HRTF_LFE, CC BY 4.0) ----------
+// All 240 source clips are mono, so spatialising them with measured
+// near-field HRIRs is legitimate (there is no stereo image to destroy).
+// Rendered live in-page: source -> two ConvolverNodes (crossfaded every
+// 350 ms) whose IRs track a slow ear-to-ear orbit at 0.30 m, elevation 0.
+let hrtf = null, hrtfOn = false, actx = null, hSrc = null, hTimer = null;
+async function loadHrtf() {
+  if (hrtf) return hrtf;
+  const d = await (await fetch("hrtf.json")).json();
+  const raw = atob(d.irsBase64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  const irs = new Float32Array(bytes.buffer);
+  const per = d.irLength * d.receiverCount;
+  hrtf = { d, irAt: (idx) => irs.subarray(idx * per, (idx + 1) * per) };
+  return hrtf;
+}
+function nearestPos(az, el, dist) {
+  const pos = hrtf.d.positions;
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < pos.length; i++) {
+    let da = Math.abs(pos[i][0] - az) % 360; if (da > 180) da = 360 - da;
+    const dd = da * da + (pos[i][1] - el) ** 2 + ((pos[i][2] - dist) * 100) ** 2;
+    if (dd < bd) { bd = dd; best = i; }
+  }
+  return best;
+}
+function irBuffer(idx) {
+  const { d } = hrtf;
+  const buf = actx.createBuffer(2, d.irLength, d.sampleRate);
+  const flat = hrtf.irAt(idx);
+  for (let ear = 0; ear < 2; ear++) {
+    const ch = buf.getChannelData(ear);
+    for (let s = 0; s < d.irLength; s++) ch[s] = flat[ear * d.irLength + s];
+  }
+  return buf;
+}
+async function playHrtf(row) {
+  stopAll();
+  await loadHrtf();
+  actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+  await actx.resume();
+  const buf = await actx.decodeAudioData(await (await fetch(`audio/${sidecar[row][0]}.opus`)).arrayBuffer());
+  const dur = buf.duration;
+  hSrc = actx.createBufferSource(); hSrc.buffer = buf;
+  const convA = actx.createConvolver(), convB = actx.createConvolver();
+  const gA = actx.createGain(), gB = actx.createGain();
+  gA.gain.value = 1; gB.gain.value = 0;
+  hSrc.connect(gA); hSrc.connect(gB);
+  gA.connect(convA); gB.connect(convB);
+  convA.connect(actx.destination); convB.connect(actx.destination);
+  let cur = convA, curG = gA, alt = convB, altG = gB;
+  const t0 = actx.currentTime;
+  const setIr = (conv) => {
+    const t = actx.currentTime - t0;
+    const az = 75 * Math.sin(2 * Math.PI * t / dur * 1.5);
+    conv.buffer = irBuffer(nearestPos(((az % 360) + 360) % 360, 0, 0.30));
+  };
+  setIr(cur);
+  hSrc.start();
+  hTimer = setInterval(() => {
+    setIr(alt);
+    const t = actx.currentTime;
+    curG.gain.cancelScheduledValues(t); altG.gain.cancelScheduledValues(t);
+    curG.gain.setValueAtTime(curG.gain.value, t); altG.gain.setValueAtTime(altG.gain.value, t);
+    curG.gain.linearRampToValueAtTime(0, t + 0.35); altG.gain.linearRampToValueAtTime(1, t + 0.35);
+    [cur, alt] = [alt, cur]; [curG, altG] = [altG, curG];
+  }, 350);
+  hSrc.onended = () => stopHrtf();
+  nowEl.textContent = `Đang phát (HRTF near-field, quỹ đạo tai-đến-tai 0,30 m): clip ${sidecar[row][0]} — ${sidecar[row][1]}`;
+}
+function stopHrtf() {
+  if (hTimer) { clearInterval(hTimer); hTimer = null; }
+  if (hSrc) { try { hSrc.onended = null; hSrc.stop(); } catch (e) {} hSrc = null; }
+}
+function stopAll() { stopHrtf(); au.pause(); }
+
+let curRow = -1;
+function playRow(row, btn) {
+  curRow = row;
+  playerEl.style.display = "block";
+  clipsEl.querySelectorAll("button").forEach((b) => b.classList.remove("playing"));
+  if (btn) btn.classList.add("playing");
+  const sc = sidecar[row];
+  if (hrtfOn) {
+    au.removeAttribute("src"); au.load();
+    playHrtf(row).catch((e) => { nowEl.textContent = "HRTF lỗi: " + e.message + " — phát thường thay thế."; au.src = `audio/${sc[0]}.opus`; au.play(); });
+  } else {
+    stopHrtf();
+    au.src = `audio/${sc[0]}.opus`;
+    nowEl.textContent = `Đang phát: clip ${sc[0]} — ${sc[1]} · licence: ${sc[2].includes("zero") ? "CC0" : "CC BY 3.0"}`;
+    au.play();
+  }
+  if (engine) {
+    const { html } = timed(`point() clip ${sc[0]}:`, () => engine.point("snd", Number(sc[0]), C.dur));
+    const d = engine.point("snd", Number(sc[0]), C.dur);
+    const cen = engine.point("snd", Number(sc[0]), C.cent);
+    out.innerHTML = `${html}\nThời lượng ${d.toFixed(1)} s · centroid ${fmt(Math.round(cen))} Hz · nguồn mono 44,1 kHz → Opus 48 kHz (${fmt(sc[4])} B).`;
+  }
+}
+
+document.getElementById("b-hrtf").onclick = async (ev) => {
+  hrtfOn = !hrtfOn;
+  ev.target.textContent = `HRTF near-field: ${hrtfOn ? "bật" : "tắt"}`;
+  if (hrtfOn && !hrtf) { out.textContent = "Đang tải HRTF Aalto (1,07 MB, CC BY 4.0)…"; await loadHrtf(); out.textContent = "HRTF đã sẵn sàng — chọn một clip để nghe với quỹ đạo near-field."; }
+  if (curRow >= 0) playRow(curRow, null);
+};
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes, sideBuf] = await Promise.all([
+    gunzip("asmr_cols.bin.gz"), fetch("asmr_meta.json"), gunzip("asmr_sidecar.json.gz")]);
+  meta = await metaRes.json();
+  sidecar = JSON.parse(new TextDecoder().decode(sideBuf));
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("snd");
+  const t0 = performance.now();
+  for (let c = 0; c < 9; c++) engine.add_column("snd", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  engine.build_pk_index("snd", 0);
+  const loadMs = performance.now() - t0;
+  for (let r = 0; r < N; r++) {
+    const cid = colsCls(r);
+    (rowsByClass[cid] = rowsByClass[cid] || []).push(r);
+  }
+  const sel = document.getElementById("sel-class");
+  sel.innerHTML = meta.classes.map((c) => `<option value="${c.id}">${c.name.replaceAll("_", " ")} (${c.count})</option>`).join("");
+  sel.onchange = () => listClass(Number(sel.value));
+  listClass(meta.classes.find((c) => c.name === "Water").id);
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> clip vào rulite (${loadMs.toFixed(1)} ms) — tổng ${(meta.sum_duration_s / 60).toFixed(1)} phút âm thanh, ${fmt(meta.audio_bytes_total)} B Opus. ` +
+    `Mọi clip đều là nguồn <b>mono</b> nên chế độ HRTF near-field áp được cho cả lát. Lớp Whispering chỉ có ${fmt(meta.classes.find((c) => c.name === "Whispering").count)} clip trong lát này — pool sạch mỏng nhất, ghi thẳng. Chọn một query hoặc một lớp để nghe:`;
+}
+function colsCls(r) { return engine.point("snd", Number(sidecar[r][0]), C.cls); }
+
+function listClass(cid) {
+  const rows = rowsByClass[cid] || [];
+  clipsEl.innerHTML = rows.map((r) => {
+    const sc = sidecar[r];
+    return `<button data-row="${r}">▶ ${sc[0]} · ${engine.point("snd", Number(sc[0]), C.dur).toFixed(0)}s</button>`;
+  }).join("");
+  clipsEl.querySelectorAll("button[data-row]").forEach((b) => { b.onclick = () => playRow(Number(b.dataset.row), b); });
+}
+
+document.getElementById("b-class").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by lớp âm thanh:", () => engine.group_by("snd", C.cls, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.classes.find((c) => c.id === k).name.replaceAll("_", " "), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + "\n" + pairs.map(([k, v]) => `${k}: ${v}`).join(" · ");
+};
+document.getElementById("b-lic").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by licence:", () => engine.group_by("snd", C.lic, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.licences[String(k)], r.counts[i]]);
+  out.innerHTML = html + "\n" + pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join(" · ") +
+    `\n(Lát này chỉ giữ clip CC0 + CC BY — mọi licence NC/Sampling+ đã loại ở khâu chọn lát.)`;
+};
+document.getElementById("b-bright").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter centroid > 4.000 Hz:", () => engine.filter_count_sum("snd", C.cent, "gt", 4000, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b>/${fmt(N)} clip có centroid phổ trên 4 kHz ("âm sáng": gõ, xì, kim loại…).`;
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
