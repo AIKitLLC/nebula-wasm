@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × GHCN — 133.041 trạm thời tiết NOAA GHCN-Daily trên rulite WASM</title>
+<meta name="description" content="NOAA NCEI GHCN-Daily v3 station list (public domain, snapshot 2026-12-13): toàn bộ 133.041 trạm thời tiết được rulite WASM query trực tiếp trong trang (group_by tiền tố quốc gia / bậc mạng lưới / bậc độ cao, lọc độ cao ≥ 3.000 m, trạm GSN, tra tên trạm kèm point()); bản đồ 3D vẽ 20.000 trạm tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, màu theo bậc độ cao, cỡ điểm theo độ cao.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the weather station map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: NOAA NCEI GHCN-Daily v3, file ghcnd-stations.txt (public domain — dữ liệu chính phủ Mỹ; Menne et al. 2012, DOI <a href="https://doi.org/10.7289/V5D21VHZ" target="_blank" rel="noopener" style="color:#8fb4ff">10.7289/V5D21VHZ</a>), chụp 2026-12-13 — toàn bộ 133.041 trạm của snapshot; file gốc cập nhật hằng ngày nên số trạm sẽ trôi theo thời gian<br>
+Bản đồ: 20.000 trạm vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo bậc độ cao: thiếu độ cao = xám · &lt; 500 m = xanh lục · 500–1.499 m = vàng · 1.500–2.999 m = cam · ≥ 3.000 m = trắng; cỡ điểm = clamp(0,05 + độ cao/5000 × 0,13; 0,05; 0,18), thiếu độ cao → 0,05 · Quy tắc chọn 20.000 điểm vẽ (tất định, ghi rõ): bậc mạng lưới tăng dần (0 = GSN, 1 = HCN/CRN, 2 = có WMO ID, 3 = còn lại), trong bậc thì mã trạm tăng dần — toàn bộ 985 trạm GSN đều được vẽ · Độ cao thiếu ở 4.737 trạm (mang sentinel −9999 trong cột, không lọt vào thống kê độ cao) · Dataset không có URL riêng cho từng trạm — link duy nhất là trang đích/DOI của bộ dữ liệu NOAA ở trên, trang này không bịa link theo trạm · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 133.041 trạm thời tiết GHCN ngay trong trang</h2>
+  <div>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-tier">Theo bậc mạng lưới</button>
+    <button id="b-etier">Theo bậc độ cao</button>
+    <button id="b-high">Độ cao ≥ 3.000 m</button>
+    <button id="b-gsn">Trạm GSN</button>
+    <button id="b-us">Tiền tố US</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên trạm, ví dụ KAZBEK…">
+    <button id="b-lookup">Tra trạm</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu GHCN…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { ctry: 1, tier: 2, etier: 3, elev: 4, lat: 5, lon: 6 };
+const TIER_NAMES = ["GSN", "HCN/CRN (không GSN)", "có WMO ID (không GSN/HCN/CRN)", "còn lại"];
+const ETIER_NAMES = ["thiếu độ cao", "< 500 m", "500–1.499 m", "1.500–2.999 m", "≥ 3.000 m"];
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("ghcn_cols.bin.gz"), fetch("ghcn_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("ghcn");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("ghcn", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("ghcn", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("ghcn", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> trạm thời tiết NOAA GHCN-Daily v3 (snapshot 2026-12-13, public domain) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.country_counts.US)}</b> trạm tiền tố US · <b>${fmt(meta.gsn_count)}</b> trạm GSN · ` +
+    `<b>${fmt(meta.elev_ge_3000)}</b> trạm ở độ cao ≥ 3.000 m · độ cao thiếu ở <b>${fmt(meta.elev_missing)}</b> trạm. ` +
+    `Trạm cao nhất: <b>${s.name}</b> (${s.station_id}, ${fmt(s.elevation_m)} m, vĩ ${s.lat} / kinh ${s.lon}). Bản đồ 3D phía trên vẽ ${fmt(meta.rendered)} trạm tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by tiền tố quốc gia:", () => engine.group_by("ghcn", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} tiền tố quốc gia (2 ký tự đầu của mã trạm). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k || "(trống)"}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-tier").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by bậc mạng lưới:", () => engine.group_by("ghcn", C.tier, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [`bậc ${k} — ${TIER_NAMES[k] || k}`, r.counts[i]]).sort((a, b) => a[0].localeCompare(b[0]));
+  out.innerHTML = html + `\n${fmt(r.keys.length)} bậc mạng lưới (ưu tiên GSN → HCN/CRN → có WMO ID → còn lại; cờ HCN/CRN xuất hiện ở ${fmt(meta.hcn_crn_count)} trạm và WMO ID ở ${fmt(meta.wmo_count)} trạm tính gộp):\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-etier").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by bậc độ cao:", () => engine.group_by("ghcn", C.etier, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [`bậc ${k} — ${ETIER_NAMES[k] || k}`, r.counts[i]]).sort((a, b) => a[0].localeCompare(b[0]));
+  out.innerHTML = html + `\n${fmt(r.keys.length)} bậc độ cao:\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-high").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter độ cao ≥ 3.000 m:", () =>
+    engine.filter_count_sum("ghcn", C.elev, "gt", 2999.9999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} trạm ở độ cao ≥ 3.000 m (độ cao như dataset ghi, snapshot 2026-12-13); chỉ <b>${fmt(meta.elev_ge_5000)}</b> trạm ≥ 5.000 m — trạm cao nhất KAZBEK MOUNTAIN 5.033 m.`;
+};
+document.getElementById("b-gsn").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by bậc mạng lưới → GSN:", () => engine.group_by("ghcn", C.tier, 0));
+  const ci = Array.from(r.keys).indexOf(0);
+  out.innerHTML = html + `\n<b>${fmt(r.counts[ci])}</b> / ${fmt(N)} trạm thuộc GCOS Surface Network (cờ GSN trong file gốc). Toàn bộ ${fmt(r.counts[ci])} trạm này đều nằm trong 20.000 điểm vẽ trên bản đồ theo quy tắc chọn đã công bố.`;
+};
+document.getElementById("b-us").onclick = () => {
+  if (!engine) return;
+  const usId = meta.country_names.indexOf("US");
+  const { r, html } = timed("filter tiền tố US:", () =>
+    engine.filter_count_sum("ghcn", C.ctry, "eq", usId, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} trạm có tiền tố quốc gia US (Mỹ) — tiền tố lớn nhất, tiếp theo là AS (Úc) ${fmt(meta.country_counts.AS)} và CA (Canada) ${fmt(meta.country_counts.CA)}.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 133.041 trạm (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("ghcn_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[1].toLowerCase() === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 133.041 trạm của snapshot 2026-12-13.`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() trạm #${grow}:`, () => ({
+      ctry: engine.point("ghcn", grow, C.ctry), tier: engine.point("ghcn", grow, C.tier),
+      etier: engine.point("ghcn", grow, C.etier), elev: engine.point("ghcn", grow, C.elev),
+      lat: engine.point("ghcn", grow, C.lat), lon: engine.point("ghcn", grow, C.lon),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `mã trạm ${sc[1]} · tiền tố ${meta.country_names[r.ctry] || r.ctry}${sc[3] ? " · bang/tỉnh " + sc[3] : ""} · mạng lưới ${TIER_NAMES[r.tier] || r.tier}` +
+      ` · độ cao ${r.elev < -9000 ? "không rõ (dataset ghi −999.9)" : fmt(r.elev) + " m"} · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nDataset không có link riêng cho từng trạm; nguồn: <a href="https://doi.org/10.7289/V5D21VHZ" target="_blank" rel="noopener" style="color:#8fb4ff">NOAA GHCN-Daily (DOI) ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
