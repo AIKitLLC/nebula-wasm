@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Hugging Face — 20.000 model được tải nhiều nhất trên rulite WASM</title>
+<meta name="description" content="Hugging Face Hub: 20.000 model được tải nhiều nhất (snapshot 2026-12-13) được rulite WASM query trực tiếp trong trang (group_by pipeline_tag / thư viện, lọc downloads ≥ 1 triệu, lọc likes ≥ 1.000, tra cứu theo model id kèm point()); bản đồ 3D vẽ cả 20.000 model theo cụm pipeline_tag do Rust + macroquad WASM vẽ.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the model map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Hugging Face Hub API (công khai, không cần key), lấy 2026-12-13 — đây là 20.000 model được tải nhiều nhất, không phải toàn bộ Hub<br>
+Bản đồ: cả 20.000 model (mỗi model = 1 điểm), cụm theo pipeline_tag (24 nhóm lớn nhất + cụm “other”), chọn đều vòng tròn giữa các cụm, cỡ điểm theo log lượt tải · trường downloads là số của chính API · mỗi model mang giấy phép riêng (hiện khi tra cứu) · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 20.000 model Hugging Face ngay trong trang</h2>
+  <div>
+    <button id="b-pipe">Theo pipeline_tag (top 10)</button>
+    <button id="b-lib">Theo thư viện (top 10)</button>
+    <button id="b-dl">Downloads ≥ 1 triệu</button>
+    <button id="b-likes">Likes ≥ 1.000</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Model id, ví dụ all-MiniLM…">
+    <button id="b-lookup">Tra model</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu Hugging Face…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { pipe: 1, lib: 2, dl: 3, likes: 4, year: 5, lic: 6 };
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("hf_cols.bin.gz"), fetch("hf_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("hf");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("hf", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("hf", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("hf", 0);
+  const loadMs = performance.now() - t0;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> model Hugging Face vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.downloads_ge_1m)}</b> model ≥ 1 triệu lượt tải · <b>${fmt(meta.likes_ge_1000)}</b> model ≥ 1.000 likes · ` +
+    `<b>${fmt(meta.pipelines.length)}</b> pipeline_tag · <b>${fmt(meta.libraries.length)}</b> thư viện. ` +
+    `Bản đồ 3D phía trên vẽ cả ${fmt(meta.rendered)} model. Chọn một query:`;
+}
+
+document.getElementById("b-pipe").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by pipeline_tag (top 10):", () => engine.group_by("hf", C.pipe, 0));
+  const nameOf = {};
+  meta.pipelines.forEach((d, i) => { nameOf[i + 1] = d; });
+  const pairs = Array.from(r.keys).map((k, i) => [nameOf[k] || ("pipeline " + k), r.counts[i]]).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} pipeline_tag.\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-lib").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by thư viện (top 10):", () => engine.group_by("hf", C.lib, 0));
+  const nameOf = {};
+  meta.libraries.forEach((c, i) => { nameOf[i + 1] = c; });
+  const pairs = Array.from(r.keys).map((k, i) => [nameOf[k] || ("thư viện " + k), r.counts[i]]).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} thư viện.\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-dl").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter downloads ≥ 1.000.000:", () =>
+    engine.filter_count_sum("hf", C.dl, "gt", 999999.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} model có từ 1 triệu lượt tải trở lên (số downloads của chính Hugging Face API).`;
+};
+document.getElementById("b-likes").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter likes ≥ 1.000:", () =>
+    engine.filter_count_sum("hf", C.likes, "gt", 999.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} model có từ 1.000 likes trở lên.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 20.000 model đã vẽ (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("hf_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    if (sidecar[i][0].toLowerCase().includes(q)) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 20.000 model được tải nhiều nhất (snapshot 2026-12-13).`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() model #${grow}:`, () => ({
+      pipe: engine.point("hf", grow, C.pipe), lib: engine.point("hf", grow, C.lib),
+      dl: engine.point("hf", grow, C.dl), likes: engine.point("hf", grow, C.likes),
+      year: engine.point("hf", grow, C.year), lic: engine.point("hf", grow, C.lic),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `${meta.pipelines[r.pipe - 1] || sc[1]} · thư viện ${meta.libraries[r.lib - 1] || sc[2]}` +
+      ` · ${fmt(r.dl)} lượt tải · ${fmt(r.likes)} likes · tạo năm ${r.year}` +
+      ` · giấy phép ${meta.licenses[r.lic - 1] || sc[3]}` +
+      `\n<a href="https://huggingface.co/${sc[0]}" target="_blank" rel="noopener" style="color:#8fb4ff">Xem trên huggingface.co ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>

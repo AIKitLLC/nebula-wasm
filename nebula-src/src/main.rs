@@ -1348,6 +1348,43 @@ fn met_self_test() {
     println!("MET TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Hugging Face: native self-test over the shipped hf.bin ----
+// Contract of ../hf/gen_hf.py: exactly 20,000 points (ALL of the top
+// 20,000 HF Hub models by downloads, round-robin across the 25
+// pipeline_tag clusters: top 24 tags + "other"), sizes
+// 0.05 + 0.015*log10(max(downloads,1)) clamped to [0.05, 0.18],
+// alpha 0.55, colours exactly one of the 20 cluster palette colours
+// (cluster rank mod 20) or the grey "other" colour, radial clamp 11.9
+// in the generator (bound 12).
+#[cfg(not(target_arch = "wasm32"))]
+fn hf_self_test() {
+    let path = std::env::var("NEBULA_HF_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("hf.bin readable");
+    let pts = parse_points_bin(&bytes).expect("hf.bin parses");
+    assert_eq!(pts.len(), 20_000, "hf point count");
+    let cols: [(f32, f32, f32); 21] = [
+        (0.72, 0.84, 1.00), (1.00, 0.42, 0.72), (0.60, 0.48, 0.95), (0.55, 0.95, 0.65),
+        (1.00, 0.75, 0.35), (0.35, 0.85, 0.95), (0.95, 0.55, 0.40), (0.80, 0.95, 0.45),
+        (0.45, 0.65, 1.00), (1.00, 0.55, 0.85), (0.50, 0.90, 0.80), (0.90, 0.80, 0.55),
+        (0.65, 0.55, 1.00), (0.40, 1.00, 0.75), (1.00, 0.65, 0.45), (0.55, 0.75, 1.00),
+        (0.95, 0.85, 0.40), (0.75, 0.95, 0.55), (0.85, 0.60, 0.90), (0.60, 0.90, 1.00),
+        (0.62, 0.62, 0.68),
+    ];
+    let mut max_r = 0.0f32;
+    for p in &pts {
+        let r = p.center.length();
+        assert!(r > 0.0 && r <= 12.0, "hf radius {r}");
+        assert!((0.049..=0.181).contains(&p.size), "hf size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "hf alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "hf colour not a cluster palette colour"
+        );
+        max_r = max_r.max(r);
+    }
+    println!("HF TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- GSO: native self-test over the shipped gso.bin ----
 // Contract of ../gso/gen_gso.py: exactly 1,033 points (every model in
 // the Fuel union list = 1 point), sizes in [0.05, 0.18], alpha 0.55,
@@ -2310,6 +2347,9 @@ async fn main() {
         if std::env::var("NEBULA_MET_FILE").is_ok() {
             met_self_test();
         }
+        if std::env::var("NEBULA_HF_FILE").is_ok() {
+            hf_self_test();
+        }
     }
 
     // LIVE player mode: the hosting page registered the rulite bridge
@@ -2419,6 +2459,7 @@ async fn main() {
     let mut gso_mode = false;
     let mut poly_mode = false;
     let mut met_mode = false;
+    let mut hf_mode = false;
     let (points, data_mode) = if live_movies {
         match bridge_build_points(-1) {
             Some(pts) => (pts, true),
@@ -2428,12 +2469,22 @@ async fn main() {
             }
         }
     } else {
-        // HYG Stars mode first: a stars.bin next to the page (same record
+        // Hugging Face mode first: an hf.bin next to the page (same
+        // record format; then met.bin, poly.bin, ...); HYG Stars: a
+        // stars.bin next to the page (same record
         // format as points.bin — brightest 20,000 stars of the HYG v4.4
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("met.bin").await {
+        match macroquad::file::load_file("hf.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    hf_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("met.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     met_mode = true;
@@ -2535,6 +2586,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -2710,6 +2762,10 @@ async fn main() {
     }
     // The Met: same department-cluster field span — same home.
     if met_mode {
+        t_dist = 26.0;
+    }
+    // Hugging Face: same pipeline-cluster field span — same home.
+    if hf_mode {
         t_dist = 26.0;
     }
     // Day 11: audio-reactive is ON by default in globe mode only and
@@ -3244,6 +3300,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if hf_mode {
+                    "NEBULA x Hugging Face"
                 } else if met_mode {
                     "NEBULA x The Met"
                 } else if poly_mode {
