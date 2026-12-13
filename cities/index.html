@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Cities — 34.278 thành phố GeoNames trên rulite WASM</title>
+<meta name="description" content="GeoNames cities15000: toàn bộ 34.278 thành phố (dân ≥ 15.000 hoặc thủ đô, snapshot 2026-12-13, CC BY 4.0) được rulite WASM query trực tiếp trong trang (group_by quốc gia / feature code, lọc dân ≥ 1 triệu, thủ đô PPLC, cao ≥ 3.000 m, tra tên thành phố kèm point() và link GeoNames); bản đồ 3D vẽ 20.000 thành phố tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, cỡ điểm theo log dân số.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the city map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: GeoNames — cities15000 (CC BY 4.0, geonames.org), chụp 2026-12-13 — toàn bộ 34.278 hàng của snapshot (thành phố dân ≥ 15.000 hoặc thủ đô theo định nghĩa GeoNames); dân số là ước tính của GeoNames và sẽ trôi theo thời gian<br>
+Bản đồ: 20.000 thành phố vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo bậc dân số (vàng ≥ 10 triệu · cam 1–10 triệu · xanh dương 100 nghìn–1 triệu · xanh lá &lt; 100 nghìn), cỡ điểm ∝ log₁₀(dân số) · Quy tắc chọn 20.000 điểm vẽ (tất định, ghi rõ): thủ đô (feature_code PPLC) trước, rồi trung tâm hành chính (PPLA*), rồi dân số giảm dần, cuối cùng geonameid tăng dần · “Thủ đô” ở panel = đúng feature_code PPLC (thủ đô của một thực thể chính trị theo GeoNames); PPLA* là trung tâm hành chính cấp vùng, không tính là thủ đô · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 34.278 thành phố GeoNames ngay trong trang</h2>
+  <div>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-fcode">Theo feature code</button>
+    <button id="b-pop1m">Dân ≥ 1 triệu</button>
+    <button id="b-cap">Thủ đô (PPLC)</button>
+    <button id="b-elev">Cao ≥ 3.000 m</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên thành phố, ví dụ Shanghai…">
+    <button id="b-lookup">Tra thành phố</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu GeoNames…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { pop: 1, elev: 2, ctry: 3, fcls: 4, fcod: 5, lat: 6, lon: 7, gid: 8 };
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("cities_cols.bin.gz"), fetch("cities_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("cities");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("cities", rowids);
+  for (let c = 0; c < 8; c++) {
+    engine.add_column("cities", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("cities", 0);
+  const loadMs = performance.now() - t0;
+  const t1 = meta.top1;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> thành phố GeoNames (snapshot 2026-12-13, CC BY 4.0) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `tổng dân số <b>${fmt(meta.total_pop)}</b> · <b>${fmt(meta.pop_ge_1m)}</b> thành phố dân ≥ 1 triệu · ` +
+    `<b>${fmt(meta.capital_count)}</b> thủ đô (feature_code PPLC) · <b>${fmt(meta.elev_ge_3000)}</b> thành phố cao ≥ 3.000 m ` +
+    `(cột elevation chỉ có ở ${fmt(meta.elev_present)} hàng của snapshot). ` +
+    `Quốc gia nhiều thành phố nhất: Ấn Độ (IN) ${fmt(meta.country_counts.IN)}. Thành phố lớn nhất trong dữ liệu: <b>${t1.name}</b> ` +
+    `(${t1.country}, dân ${fmt(t1.pop)}, geonameid ${t1.geonameid}). Mọi hàng đều có feature_class P (populated place). Bản đồ 3D phía trên vẽ ${fmt(meta.rendered)} thành phố tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia:", () => engine.group_by("cities", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} quốc gia/vùng (country_code). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k || "(trống)"}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-fcode").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by feature code:", () => engine.group_by("cities", C.fcod, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.fcode_names[k] || ("mã " + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} feature code (feature_class đều là P — populated place).\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-pop1m").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter dân số ≥ 1.000.000:", () =>
+    engine.filter_count_sum("cities", C.pop, "gt", 999999.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} thành phố có dân số ≥ 1 triệu (dân số như GeoNames ước tính, snapshot 2026-12-13).`;
+};
+document.getElementById("b-cap").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by feature code → PPLC:", () => engine.group_by("cities", C.fcod, 0));
+  const ci = Array.from(r.keys).indexOf(meta.fcode_names.indexOf("PPLC"));
+  out.innerHTML = html + `\n<b>${fmt(r.counts[ci])}</b> / ${fmt(N)} thành phố là thủ đô theo đúng quy tắc feature_code = PPLC (thủ đô của một thực thể chính trị theo GeoNames). Các mã PPLA, PPLA2… là trung tâm hành chính cấp vùng — không tính vào con số này.`;
+};
+document.getElementById("b-elev").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter độ cao ≥ 3.000 m:", () =>
+    engine.filter_count_sum("cities", C.elev, "gt", 2999.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} thành phố có elevation ≥ 3.000 m. Lưu ý trung thực: cột elevation của GeoNames chỉ có ở ${fmt(meta.elev_present)} / ${fmt(N)} hàng của snapshot này (hàng thiếu mang sentinel −9999 trong cột, không lọt vào bộ lọc) — con số này là số hàng có elevation đã ghi ≥ 3.000 m, không phải mọi thành phố thực tế nằm trên 3.000 m.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 34.278 thành phố (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("cities_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[1].toLowerCase().includes(q) || String(s[3]) === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 34.278 thành phố của snapshot 2026-12-13.`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() thành phố #${grow}:`, () => ({
+      pop: engine.point("cities", grow, C.pop), elev: engine.point("cities", grow, C.elev),
+      ctry: engine.point("cities", grow, C.ctry), fcod: engine.point("cities", grow, C.fcod),
+      lat: engine.point("cities", grow, C.lat), lon: engine.point("cities", grow, C.lon),
+      gid: engine.point("cities", grow, C.gid),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `geonameid ${r.gid} · quốc gia ${meta.country_names[r.ctry] || r.ctry} · feature_code ${meta.fcode_names[r.fcod] || r.fcod}` +
+      ` · dân ${fmt(r.pop)} · cao ${r.elev < -9000 ? "không rõ (GeoNames không ghi elevation)" : fmt(r.elev) + " m"} · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nGeoNames: <a href="https://www.geonames.org/${sc[3]}/" target="_blank" rel="noopener" style="color:#8fb4ff">${sc[3]} ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
