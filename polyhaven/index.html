@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Poly Haven — 2.400 asset CC0 (HDRI / texture / model) trên rulite WASM</title>
+<meta name="description" content="Poly Haven: toàn bộ 2.400 asset CC0 (1.003 HDRI, 875 texture, 522 model 3D) được rulite WASM query trực tiếp trong trang (group_by loại/danh mục, lọc lượt tải / độ phân giải 8K, tra cứu theo tên kèm ảnh thumbnail thật); bản đồ 3D vẽ cả 2.400 asset theo cụm danh mục do Rust + macroquad WASM vẽ.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 170px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  #out img { display: block; margin: 6px 0; border-radius: 6px; max-width: 200px; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the asset map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Poly Haven qua API công khai polyhaven.com, lấy 2026-12-12 — mọi asset CC0 (public domain)<br>
+Bản đồ: cả 2.400 asset (mỗi asset = 1 điểm), cụm theo 20 danh mục chính nhiều asset nhất + 1 cụm &quot;các danh mục còn lại&quot; (232 asset), cỡ điểm = log lượt tải · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query toàn bộ 2.400 asset Poly Haven ngay trong trang</h2>
+  <div>
+    <button id="b-type">Theo loại (HDRI/texture/model)</button>
+    <button id="b-cat">Top danh mục</button>
+    <button id="b-dl">Tải ≥ 10.000 lượt</button>
+    <button id="b-res">Có bản 8K+</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên asset, ví dụ arm chair…">
+    <button id="b-lookup">Tra asset</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + Poly Haven…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { type: 1, cat: 2, downloads: 3, max_res: 4, polycount: 5, year: 6 };
+const TYPE_NAMES = { 0: "HDRI", 1: "Texture", 2: "Model" };
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("poly_cols.bin.gz"), fetch("poly_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("poly");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("poly", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("poly", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("poly", 0);
+  const loadMs = performance.now() - t0;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> asset Poly Haven vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.type_counts["0"])}</b> HDRI · <b>${fmt(meta.type_counts["1"])}</b> texture · <b>${fmt(meta.type_counts["2"])}</b> model, ` +
+    `thuộc <b>${fmt(meta.cat_distinct)}</b> danh mục chính. Bản đồ 3D phía trên vẽ cả ${fmt(N)} asset. Chọn một query:`;
+}
+
+document.getElementById("b-type").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by loại asset:", () => engine.group_by("poly", C.type, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [TYPE_NAMES[k] || ("loại " + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + "\n" + pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\nTổng lượt tải cả thư viện: ${fmt(127580683)} (đo tại thời điểm lấy dữ liệu).`;
+};
+document.getElementById("b-cat").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by danh mục chính (top 10):", () => engine.group_by("poly", C.cat, 0));
+  const nameOf = {};
+  meta.cats.forEach((c, i) => { nameOf[i + 1] = c; });
+  const pairs = Array.from(r.keys).map((k, i) => [nameOf[k] || ("danh mục " + k), r.counts[i]]).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} danh mục chính.\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-dl").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter lượt tải ≥ 10.000:", () =>
+    engine.filter_count_sum("poly", C.downloads, "gt", 9999.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} asset đạt 10.000 lượt tải trên Poly Haven.`;
+};
+document.getElementById("b-res").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter độ phân giải tối đa ≥ 8K (8192 px):", () =>
+    engine.filter_count_sum("poly", C.max_res, "gt", 8191.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> asset có bản tải ở độ phân giải 8K trở lên.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách tên asset (60 KB gz, chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("poly_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < N && hits.length < 6; i++) {
+    const sc = sidecar[i];
+    if (sc[1].toLowerCase().includes(q) || sc[0].toLowerCase().includes(q)) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong Poly Haven.`; return; }
+  out.innerHTML = "";
+  for (const row of hits) {
+    const { r, html } = timed(`point() asset #${row}:`, () => ({
+      downloads: engine.point("poly", row, C.downloads), max_res: engine.point("poly", row, C.max_res),
+      polycount: engine.point("poly", row, C.polycount), year: engine.point("poly", row, C.year),
+    }));
+    const sc = sidecar[row];
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[1]}</b> — ${sc[2]} · danh mục ${sc[3] || "(không ghi)"}\n` +
+      `${fmt(r.downloads)} lượt tải · bản tối đa ${fmt(r.max_res)} px` +
+      (r.polycount > 0 ? ` · ${fmt(r.polycount)} đa giác` : "") +
+      ` · năm ${r.year} · mã: ${sc[0]}`;
+    if (sc[4]) {
+      const img = document.createElement("img");
+      img.src = sc[4]; img.alt = sc[1]; img.loading = "lazy";
+      div.appendChild(img);
+    }
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
