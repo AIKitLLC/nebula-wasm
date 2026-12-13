@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Flight Routes — 66.771 tuyến bay OpenFlights trên rulite WASM</title>
+<meta name="description" content="OpenFlights (ODbL 1.0, snapshot 2026-12-13): 66.771 tuyến bay có đủ hai đầu sân bay được rulite WASM query trực tiếp trong trang (group_by hãng bay, lọc tuyến ≥ 8.000 km và codeshare, tra tuyến kèm point() và link openflights.org); bản đồ 3D vẽ 20.000 điểm lấy mẫu dọc các cung vòng tròn lớn giữa 2.072 cặp sân bay bận nhất do Rust + macroquad WASM vẽ, màu theo dải khoảng cách.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the flight-route map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: OpenFlights (giấy phép ODbL 1.0 — ghi công + chia sẻ tương tự; nguồn openflights.org), chụp 2026-12-13: 67.663 dòng tuyến thô / 7.698 sân bay / 6.162 dòng hãng<br>
+Bản đồ: 20.000 điểm lấy mẫu DỌC các cung vòng tròn lớn giữa các cặp sân bay (KHÔNG vẽ tại vị trí sân bay): cặp sân bay duy nhất sắp xếp theo số tuyến trên cặp giảm dần → mã sân bay tăng dần, mỗi cặp được cấp max(2, ⌊√khoảng cách/4⌋) điểm cho tới khi đủ 20.000 — phủ 2.072 trong 36.907 cặp; độ nâng hướng tâm sin(πt)·0,35·(km/20.000) chỉ là MINH HỌA, không đúng tỉ lệ · Màu theo dải khoảng cách của cặp: &lt; 1.500 km = xanh lục · 1.500–3.999 = vàng · 4.000–7.999 = cam · ≥ 8.000 km = trắng; cỡ điểm theo dải 0,06/0,08/0,11/0,15 · Quy tắc hàng (ghi rõ): chỉ giữ tuyến mà CẢ hai mã sân bay đều có trong bảng sân bay kèm kinh/vĩ độ đọc được → 66.771 tuyến (loại 892) · Nói thẳng: dữ liệu tuyến của OpenFlights phần lớn là ảnh chụp thời ~2014 — mạng bay thật hôm nay đã khác; lỗi dữ liệu nguồn: sân bay id 5613 (“Solwesi”, Zambia) lại mang tọa độ California trong OpenFlights, nên tuyến dài nhất tính thô 16.082 km (từ Lusaka) là LỖI DỮ LIỆU, không phải tuyến thật — tuyến dài nhất sau khi loại sân bay lỗi đó chính là Sydney → Dallas/Fort Worth của Qantas: 13.808,2 km · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 66.771 tuyến bay OpenFlights ngay trong trang</h2>
+  <div>
+    <button id="b-airline">Theo hãng bay (top)</button>
+    <button id="b-8000">Tuyến ≥ 8.000 km</button>
+    <button id="b-codeshare">Codeshare</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Mã sân bay / tên / hãng, ví dụ SYD…">
+    <button id="b-lookup">Tra tuyến bay</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu tuyến bay…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { airline: 1, src: 2, dst: 3, dist: 4, stops: 5, cs: 6 };
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("routes_cols.bin.gz"), fetch("routes_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("rt");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("rt", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("rt", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("rt", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> tuyến bay OpenFlights (ODbL 1.0, snapshot 2026-12-13; từ ${fmt(meta.routes_raw)} dòng tuyến thô, ${fmt(meta.unique_pairs)} cặp sân bay duy nhất, ${fmt(meta.airline_names.length)} mã hãng có tuyến hợp lệ) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.ge_8000)}</b> tuyến ≥ 8.000 km · <b>${fmt(meta.codeshare)}</b> tuyến codeshare · hãng nhiều tuyến nhất: <b>${meta.airline_top[0][0]}</b> (${fmt(meta.airline_top[0][1])} tuyến). ` +
+    `Tuyến mẫu (showcase): <b>${s.airline} ${s.src_iata} → ${s.dst_iata}</b> (${s.src_name} → ${s.dst_name}), ${fmt(Math.round(s.distance_km * 10) / 10)} km, bay thẳng, thiết bị ${s.equipment} — tuyến dài nhất còn lại sau khi loại lỗi dữ liệu Solwesi (xem ghi chú nguồn). Bản đồ 3D phía trên vẽ 20.000 điểm dọc các cung bay của ${fmt(meta.pairs_drawn)} cặp sân bay bận nhất. Chọn một query:`;
+}
+
+document.getElementById("b-airline").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by hãng bay:", () => engine.group_by("rt", C.airline, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.airline_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} mã hãng bay có ít nhất một tuyến hợp lệ (trong file tuyến thô có ${fmt(568)} mã; 2 mã mất hết tuyến vì thiếu sân bay hai đầu). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-8000").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter khoảng cách ≥ 8.000 km:", () =>
+    engine.filter_count_sum("rt", C.dist, "gt", 7999.9999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} tuyến bay ở khoảng cách vòng tròn lớn ≥ 8.000 km (haversine, R = 6.371 km, tính từ tọa độ sân bay của OpenFlights). Dài nhất trong nhóm: Sydney → Dallas/Fort Worth (Qantas QF, 13.808,2 km) — tuyến thô dài hơn (16.082 km từ Lusaka) là lỗi dữ liệu Solwesi, không tính.`;
+};
+document.getElementById("b-codeshare").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter codeshare:", () =>
+    engine.filter_count_sum("rt", C.cs, "gt", 0.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} tuyến được OpenFlights đánh dấu codeshare (cột codeshare = 'Y': hãng bán vé nhưng hãng khác vận hành). Bay thẳng (0 điểm dừng): <b>${fmt(meta.nonstop)}</b> tuyến; chỉ ${fmt(N - meta.nonstop)} tuyến có điểm dừng trong snapshot này.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 66.771 tuyến bay (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("routes_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase() === q || s[1].toLowerCase() === q || s[3].toLowerCase() === q ||
+        s[2].toLowerCase().includes(q) || s[4].toLowerCase().includes(q)) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 66.771 tuyến bay của snapshot 2026-12-13.`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[6];
+    const { r, html } = timed(`point() tuyến #${grow}:`, () => ({
+      airline: engine.point("rt", grow, C.airline), src: engine.point("rt", grow, C.src),
+      dst: engine.point("rt", grow, C.dst), dist: engine.point("rt", grow, C.dist),
+      stops: engine.point("rt", grow, C.stops), cs: engine.point("rt", grow, C.cs),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]} ${sc[1]} → ${sc[3]}</b>\n` +
+      `${sc[2]} → ${sc[4]} · ${fmt(Math.round(r.dist * 10) / 10)} km · ${r.stops === 0 ? "bay thẳng" : r.stops + " điểm dừng"} · ${r.cs === 1 ? "codeshare" : "hãng tự vận hành"}` +
+      `\nNguồn dữ liệu: <a href="https://openflights.org/" target="_blank" rel="noopener" style="color:#8fb4ff">OpenFlights ↗</a> (ODbL 1.0)`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>

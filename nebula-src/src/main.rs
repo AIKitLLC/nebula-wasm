@@ -1540,6 +1540,41 @@ fn volcano_self_test() {
     println!("VOLCANO TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Flight Routes: native self-test over the shipped routes.bin ----
+// Contract of ../routes/gen_routes.py: exactly 20,000 points sampled
+// ALONG great-circle arcs between unique airport pairs of the
+// OpenFlights snapshot (pairs sorted by route count desc, src id asc,
+// dst id asc; alloc = max(2, floor(sqrt(dist_km)/4)) until the budget
+// is spent; endpoints excluded). Direction = slerp of the endpoint
+// unit vectors; radius = 7.5 + sin(pi*t)*0.35*(dist_km/20000)
+// (illustrative lift), so radii lie in [7.5, 7.79]; sizes exactly one
+// of the 4 distance-band sizes {0.06, 0.08, 0.11, 0.15}; alpha 0.55;
+// colours exactly one of the 4 distance-band colours.
+#[cfg(not(target_arch = "wasm32"))]
+fn routes_self_test() {
+    let path = std::env::var("NEBULA_ROUTES_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("routes.bin readable");
+    let pts = parse_points_bin(&bytes).expect("routes.bin parses");
+    assert_eq!(pts.len(), 20_000, "routes point count");
+    let cols: [(f32, f32, f32); 4] = [
+        (0.35, 0.80, 0.45), (0.95, 0.85, 0.35), (1.00, 0.60, 0.30), (1.00, 0.95, 1.00),
+    ];
+    let sizes: [f32; 4] = [0.06, 0.08, 0.11, 0.15];
+    let mut max_r = 0.0f32;
+    for p in &pts {
+        let r = p.center.length();
+        assert!((7.49..=7.79).contains(&r), "routes radius {r}");
+        assert!(sizes.iter().any(|s| (p.size - s).abs() < 1e-6), "routes size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "routes alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "routes colour not a distance-band palette colour"
+        );
+        max_r = max_r.max(r);
+    }
+    println!("ROUTES TEST PASS total={} max_r={:.3} first_size={:.3}", pts.len(), max_r, pts[0].size);
+}
+
 // ---- GHCN: native self-test over the shipped ghcn.bin ----
 // Contract of ../ghcn/gen_ghcn.py: exactly 20,000 points
 // (selection documented there) at TRUE lon/lat directions on the
@@ -2583,6 +2618,9 @@ async fn main() {
         if std::env::var("NEBULA_VOLCANO_FILE").is_ok() {
             volcano_self_test();
         }
+        if std::env::var("NEBULA_ROUTES_FILE").is_ok() {
+            routes_self_test();
+        }
         if std::env::var("NEBULA_GHCN_FILE").is_ok() {
             ghcn_self_test();
         }
@@ -2705,6 +2743,7 @@ async fn main() {
     let mut power_mode = false;
     let mut ghcn_mode = false;
     let mut volcano_mode = false;
+    let mut routes_mode = false;
     let mut quake_mode = false;
     let (points, data_mode) = if live_movies {
         match bridge_build_points(-1) {
@@ -2722,7 +2761,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("volcanoes.bin").await {
+        match macroquad::file::load_file("routes.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    routes_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("volcanoes.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     volcano_mode = true;
@@ -2888,6 +2935,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -3097,6 +3145,11 @@ async fn main() {
     }
     // Volcanoes: true-position globe of radius 7.5 — same wide home.
     if volcano_mode {
+        t_dist = 26.0;
+    }
+    // Flight Routes: arc samples around the R=7.5 sphere (with the
+    // illustrative lift) — same wide home.
+    if routes_mode {
         t_dist = 26.0;
     }
     if airports_mode {
@@ -3637,6 +3690,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if routes_mode {
+                    "NEBULA x Flight Routes"
                 } else if volcano_mode {
                     "NEBULA x Volcanoes"
                 } else if ghcn_mode {
