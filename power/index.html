@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Power — 34.936 nhà máy điện WRI GPPD trên rulite WASM</title>
+<meta name="description" content="WRI Global Power Plant Database v1.3.0 (CC BY 4.0, snapshot 2026-12-13): toàn bộ 34.936 nhà máy điện được rulite WASM query trực tiếp trong trang (group_by nhiên liệu / quốc gia, lọc công suất ≥ 1.000 MW, Nuclear, tái tạo, tra tên nhà máy kèm point() và link của dataset); bản đồ 3D vẽ 20.000 nhà máy tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, màu theo nhiên liệu, cỡ điểm theo log công suất.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the power plant map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: WRI Global Power Plant Database v1.3.0 (CC BY 4.0, resourcewatch.org / WRI), chụp 2026-12-13 — toàn bộ 34.936 nhà máy của snapshot; công suất và năm vận hành là số của dataset và sẽ trôi theo thời gian<br>
+Bản đồ: 20.000 nhà máy vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo nhiên liệu chính (15 nhiên liệu, xem panel), cỡ điểm ∝ log₁₀(công suất MW) · Quy tắc chọn 20.000 điểm vẽ (tất định, ghi rõ): toàn bộ nhà máy Nuclear trước, rồi công suất giảm dần, cuối cùng gppd_idnr tăng dần · “Tái tạo” ở panel = đúng 5 nhiên liệu Hydro + Solar + Wind + Geothermal + Wave and Tidal · Cột năm vận hành thiếu ở 17.489 hàng (mang sentinel −9999 trong cột, không lọt vào thống kê năm) · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 34.936 nhà máy điện WRI GPPD ngay trong trang</h2>
+  <div>
+    <button id="b-fuel">Theo nhiên liệu</button>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-big">Công suất ≥ 1.000 MW</button>
+    <button id="b-nuc">Nuclear</button>
+    <button id="b-renew">Tái tạo</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên nhà máy, ví dụ Three Gorges…">
+    <button id="b-lookup">Tra nhà máy</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu WRI GPPD…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { fuel: 1, ctry: 2, cap: 3, year: 4, lat: 5, lon: 6 };
+const RENEW = ["Hydro", "Solar", "Wind", "Geothermal", "Wave and Tidal"];
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("power_cols.bin.gz"), fetch("power_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("power");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("power", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("power", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("power", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> nhà máy điện WRI GPPD v1.3.0 (snapshot 2026-12-13, CC BY 4.0) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `tổng công suất <b>${fmt(Math.round(meta.total_capacity_mw))} MW</b> · <b>${fmt(meta.cap_ge_1000)}</b> nhà máy ≥ 1.000 MW · ` +
+    `<b>${fmt(meta.nuclear_count)}</b> nhà máy Nuclear · <b>${fmt(meta.renewable_count)}</b> nhà máy tái tạo (Hydro/Solar/Wind/Geothermal/Wave and Tidal). ` +
+    `Quốc gia nhiều nhà máy nhất: Mỹ (USA) ${fmt(meta.country_counts.USA)}. Nhà máy lớn nhất: <b>${s.name}</b> ` +
+    `(${s.country_long}, ${s.fuel}, ${fmt(s.capacity_mw)} MW, vận hành ${s.year}, gppd_idnr ${s.gppd_idnr}). Bản đồ 3D phía trên vẽ ${fmt(meta.rendered)} nhà máy tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-fuel").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by nhiên liệu:", () => engine.group_by("power", C.fuel, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.fuel_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} nhiên liệu chính (primary_fuel):\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia:", () => engine.group_by("power", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} quốc gia (country code). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k || "(trống)"}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-big").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter công suất ≥ 1.000 MW:", () =>
+    engine.filter_count_sum("power", C.cap, "gt", 999.9999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} nhà máy có công suất ≥ 1.000 MW (công suất như dataset ghi, snapshot 2026-12-13).`;
+};
+document.getElementById("b-nuc").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by nhiên liệu → Nuclear:", () => engine.group_by("power", C.fuel, 0));
+  const ci = Array.from(r.keys).indexOf(meta.fuel_names.indexOf("Nuclear"));
+  out.innerHTML = html + `\n<b>${fmt(r.counts[ci])}</b> / ${fmt(N)} nhà máy là Nuclear (primary_fuel = Nuclear). Toàn bộ ${fmt(r.counts[ci])} nhà máy này đều nằm trong 20.000 điểm vẽ trên bản đồ theo quy tắc chọn đã công bố.`;
+};
+document.getElementById("b-renew").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by nhiên liệu → tái tạo:", () => engine.group_by("power", C.fuel, 0));
+  let total = 0;
+  const parts = [];
+  Array.from(r.keys).forEach((k, i) => {
+    if (RENEW.includes(meta.fuel_names[k])) { total += r.counts[i]; parts.push(`${meta.fuel_names[k]}: ${fmt(r.counts[i])}`); }
+  });
+  out.innerHTML = html + `\n<b>${fmt(total)}</b> / ${fmt(N)} nhà máy là tái tạo theo đúng định nghĩa đã công bố: primary_fuel thuộc {Hydro, Solar, Wind, Geothermal, Wave and Tidal}.\n` + parts.join("\n");
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 34.936 nhà máy (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("power_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[2].toLowerCase() === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 34.936 nhà máy của snapshot 2026-12-13.`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() nhà máy #${grow}:`, () => ({
+      fuel: engine.point("power", grow, C.fuel), ctry: engine.point("power", grow, C.ctry),
+      cap: engine.point("power", grow, C.cap), year: engine.point("power", grow, C.year),
+      lat: engine.point("power", grow, C.lat), lon: engine.point("power", grow, C.lon),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `gppd_idnr ${sc[2]} · quốc gia ${meta.country_names[r.ctry] || r.ctry} · nhiên liệu ${meta.fuel_names[r.fuel] || r.fuel}` +
+      ` · công suất ${fmt(r.cap)} MW · vận hành ${r.year < -9000 ? "không rõ (dataset không ghi năm)" : fmt(r.year)} · vĩ ${r.lat}, kinh ${r.lon}` +
+      (sc[3] ? `\nNguồn của dataset: <a href="${sc[3]}" target="_blank" rel="noopener" style="color:#8fb4ff">link ↗</a>` : `\n(dataset không ghi link cho nhà máy này)`);
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>

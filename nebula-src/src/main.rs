@@ -1477,6 +1477,39 @@ fn cities_self_test() {
     println!("CITIES TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Power: native self-test over the shipped power.bin ----
+// Contract of ../power/gen_power.py: exactly 20,000 points
+// (selection documented there) at TRUE lon/lat directions on the
+// R=7.5 sphere; sizes clamp(-0.01 + 0.04*log10(capacity_mw)) in
+// [0.05, 0.18]; alpha 0.55; colours exactly one of the 15 fuel colours.
+#[cfg(not(target_arch = "wasm32"))]
+fn power_self_test() {
+    let path = std::env::var("NEBULA_POWER_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("power.bin readable");
+    let pts = parse_points_bin(&bytes).expect("power.bin parses");
+    assert_eq!(pts.len(), 20_000, "power point count");
+    // palette in sorted fuel order: Biomass, Coal, Cogeneration, Gas,
+    // Geothermal, Hydro, Nuclear, Oil, Other, Petcoke, Solar, Storage,
+    // Waste, Wave and Tidal, Wind
+    let cols: [(f32, f32, f32); 15] = [
+        (0.45, 0.85, 0.40), (0.55, 0.50, 0.50), (0.90, 0.75, 0.55), (1.00, 0.60, 0.30),
+        (1.00, 0.45, 0.30), (0.30, 0.65, 1.00), (1.00, 0.30, 0.85), (0.75, 0.45, 0.25),
+        (0.62, 0.62, 0.68), (0.45, 0.40, 0.45), (1.00, 0.85, 0.25), (0.60, 0.55, 1.00),
+        (0.70, 0.65, 0.35), (0.25, 0.85, 0.85), (0.65, 0.90, 1.00),
+    ];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "power radius {r}");
+        assert!((0.049..=0.181).contains(&p.size), "power size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "power alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "power colour not a fuel palette colour"
+        );
+    }
+    println!("POWER TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- Earthquakes: native self-test over the shipped quake.bin ----
 // Contract of ../quake/gen_quake.py: exactly 10,702 points (ALL events
 // of the USGS past-month feed snapshot 2026-12-13) at TRUE lon/lat
@@ -2485,6 +2518,9 @@ async fn main() {
         if std::env::var("NEBULA_CITIES_FILE").is_ok() {
             cities_self_test();
         }
+        if std::env::var("NEBULA_POWER_FILE").is_ok() {
+            power_self_test();
+        }
         if std::env::var("NEBULA_QUAKE_FILE").is_ok() {
             quake_self_test();
         }
@@ -2601,6 +2637,7 @@ async fn main() {
     let mut crossref_mode = false;
     let mut airports_mode = false;
     let mut cities_mode = false;
+    let mut power_mode = false;
     let mut quake_mode = false;
     let (points, data_mode) = if live_movies {
         match bridge_build_points(-1) {
@@ -2618,7 +2655,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("cities.bin").await {
+        match macroquad::file::load_file("power.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    power_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("cities.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     cities_mode = true;
@@ -2760,6 +2805,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -2954,6 +3000,10 @@ async fn main() {
     // the whole sphere fits the frame.
     // Cities: true-position globe of radius 7.5 — same wide home.
     if cities_mode {
+        t_dist = 26.0;
+    }
+    // Power: true-position globe of radius 7.5 — same wide home.
+    if power_mode {
         t_dist = 26.0;
     }
     if airports_mode {
@@ -3494,6 +3544,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if power_mode {
+                    "NEBULA x Power"
                 } else if cities_mode {
                     "NEBULA x Cities"
                 } else if airports_mode {
