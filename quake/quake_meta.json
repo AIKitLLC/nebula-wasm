@@ -1,0 +1,40 @@
+{
+ "rows": 10702,
+ "rendered": 10702,
+ "class_names": [
+  "khong ro (thieu mag)",
+  "M < 2.5",
+  "M 2.5-4.4",
+  "M 4.5-5.4",
+  "M 5.5-6.4",
+  "M 6.5-7.4",
+  "M >= 7.5"
+ ],
+ "class_counts": {
+  "khong ro (thieu mag)": 3,
+  "M < 2.5": 8388,
+  "M 2.5-4.4": 1819,
+  "M 4.5-5.4": 458,
+  "M 5.5-6.4": 27,
+  "M 6.5-7.4": 7,
+  "M >= 7.5": 0
+ },
+ "mag_ge_5": 164,
+ "tsunami_count": 20,
+ "depth_ge_300": 68,
+ "snapshot_generated_ms": 1797159946000,
+ "top1": {
+  "row": 4931,
+  "id": "us6000uee5",
+  "mag": 7.4,
+  "place": "295 km ESE of Attu Station, Alaska",
+  "time": 1796008061480,
+  "depth": 10.0,
+  "tsunami": 1,
+  "sig": 852,
+  "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us6000uee5",
+  "mag_class": 5,
+  "lon": 177.1494,
+  "lat": 51.7693
+ }
+}

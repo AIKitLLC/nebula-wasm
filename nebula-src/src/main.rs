@@ -1422,6 +1422,40 @@ fn crossref_self_test() {
     println!("CROSSREF TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Earthquakes: native self-test over the shipped quake.bin ----
+// Contract of ../quake/gen_quake.py: exactly 10,702 points (ALL events
+// of the USGS past-month feed snapshot 2026-12-13) at TRUE lon/lat
+// directions on a sphere; radius 7.5 - min(max(depth,0),700)/700*1.2
+// (depth encoding, illustrative), so radii lie in [6.30, 7.50]; sizes
+// 0.05 + 0.018*mag clamped to [0.04, 0.20] (missing mag -> 0.04);
+// alpha 0.55; colours exactly one of the 7 mag-class palette colours.
+#[cfg(not(target_arch = "wasm32"))]
+fn quake_self_test() {
+    let path = std::env::var("NEBULA_QUAKE_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("quake.bin readable");
+    let pts = parse_points_bin(&bytes).expect("quake.bin parses");
+    assert_eq!(pts.len(), 10_702, "quake point count");
+    let cols: [(f32, f32, f32); 7] = [
+        (0.55, 0.55, 0.60), (0.55, 0.75, 1.00), (0.55, 0.95, 0.65), (1.00, 0.90, 0.45),
+        (1.00, 0.65, 0.35), (1.00, 0.45, 0.30), (1.00, 0.30, 0.55),
+    ];
+    let mut max_r = 0.0f32;
+    let mut min_r = f32::MAX;
+    for p in &pts {
+        let r = p.center.length();
+        assert!(r >= 6.29 && r <= 7.51, "quake radius {r}");
+        assert!((0.039..=0.201).contains(&p.size), "quake size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "quake alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "quake colour not a mag-class palette colour"
+        );
+        max_r = max_r.max(r);
+        min_r = min_r.min(r);
+    }
+    println!("QUAKE TEST PASS total={} r=[{min_r:.3},{max_r:.3}] first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- GSO: native self-test over the shipped gso.bin ----
 // Contract of ../gso/gen_gso.py: exactly 1,033 points (every model in
 // the Fuel union list = 1 point), sizes in [0.05, 0.18], alpha 0.55,
@@ -2390,6 +2424,9 @@ async fn main() {
         if std::env::var("NEBULA_CROSSREF_FILE").is_ok() {
             crossref_self_test();
         }
+        if std::env::var("NEBULA_QUAKE_FILE").is_ok() {
+            quake_self_test();
+        }
     }
 
     // LIVE player mode: the hosting page registered the rulite bridge
@@ -2501,6 +2538,7 @@ async fn main() {
     let mut met_mode = false;
     let mut hf_mode = false;
     let mut crossref_mode = false;
+    let mut quake_mode = false;
     let (points, data_mode) = if live_movies {
         match bridge_build_points(-1) {
             Some(pts) => (pts, true),
@@ -2517,7 +2555,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("crossref.bin").await {
+        match macroquad::file::load_file("quake.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    quake_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("crossref.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     crossref_mode = true;
@@ -2635,6 +2681,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -2820,6 +2867,11 @@ async fn main() {
     }
     // Crossref: same publisher-cluster field span — same home.
     if crossref_mode {
+        t_dist = 26.0;
+    }
+    // Earthquakes: true-position globe of radius 7.5 — wide home so
+    // the whole sphere fits the frame.
+    if quake_mode {
         t_dist = 26.0;
     }
     // Day 11: audio-reactive is ON by default in globe mode only and
@@ -3354,6 +3406,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if quake_mode {
+                    "NEBULA x Earthquakes"
                 } else if crossref_mode {
                     "NEBULA x Crossref"
                 } else if hf_mode {

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Earthquakes — 10.702 trận động đất USGS 30 ngày trên rulite WASM</title>
+<meta name="description" content="USGS Earthquakes: toàn bộ 10.702 trận động đất 30 ngày qua (snapshot 2026-12-13) được rulite WASM query trực tiếp trong trang (group_by lớp độ lớn, lọc M ≥ 5, sóng thần, sâu ≥ 300 km, tra cứu theo địa danh kèm point() và link USGS); bản đồ 3D vẽ mọi sự kiện tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the earthquake map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: USGS Earthquake Catalog — feed “All Earthquakes, Past Month” (public domain, không cần key), chụp 2026-12-13 — toàn bộ 10.702 sự kiện trong cửa sổ 30 ngày của feed tại thời điểm chụp; feed là luồng trực tiếp nên các con số sẽ trôi<br>
+Bản đồ: mỗi sự kiện = 1 điểm tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo lớp độ lớn, cỡ điểm theo độ lớn; bán kính co vào trong theo độ sâu (min(depth,700)/700 × 1,2) — đây là mã hoá minh hoạ tỉ lệ tuyến tính đã ghi rõ, không phải mô hình địa chất · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 10.702 trận động đất USGS ngay trong trang</h2>
+  <div>
+    <button id="b-class">Theo lớp độ lớn</button>
+    <button id="b-mag5">M ≥ 5</button>
+    <button id="b-tsu">Có sóng thần</button>
+    <button id="b-deep">Sâu ≥ 300 km</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Địa danh, ví dụ Attu Station…">
+    <button id="b-lookup">Tra sự kiện</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu USGS…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { mag: 1, depth: 2, time: 3, tsunami: 4, sig: 5, cls: 6 };
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("quake_cols.bin.gz"), fetch("quake_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("quake");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("quake", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("quake", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("quake", 0);
+  const loadMs = performance.now() - t0;
+  const t1 = meta.top1;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> trận động đất USGS (30 ngày, snapshot 2026-12-13) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.mag_ge_5)}</b> trận M ≥ 5 · <b>${fmt(meta.tsunami_count)}</b> trận có cờ sóng thần · ` +
+    `<b>${fmt(meta.depth_ge_300)}</b> trận sâu ≥ 300 km. Trận lớn nhất: <b>M ${t1.mag}</b> — ${t1.place} ` +
+    `(sâu ${t1.depth} km, sig ${fmt(t1.sig)}). Bản đồ 3D phía trên vẽ cả ${fmt(meta.rendered)} sự kiện tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-class").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by lớp độ lớn:", () => engine.group_by("quake", C.cls, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.class_names[k] || ("lớp " + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} lớp có sự kiện (lớp M ≥ 7.5 trống trong snapshot này).\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-mag5").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter độ lớn ≥ 5:", () =>
+    engine.filter_count_sum("quake", C.mag, "gt", 4.9995, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} trận có độ lớn ≥ 5 (độ lớn như USGS báo cáo trong feed, snapshot 2026-12-13).`;
+};
+document.getElementById("b-tsu").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter cờ sóng thần = 1:", () =>
+    engine.filter_count_sum("quake", C.tsunami, "gt", 0.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} trận mang cờ tsunami = 1 của USGS (cờ cảnh báo của nguồn, không phải xác nhận sóng thần đã xảy ra).`;
+};
+document.getElementById("b-deep").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter độ sâu ≥ 300 km:", () =>
+    engine.filter_count_sum("quake", C.depth, "gt", 299.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} trận có chấn tiêu sâu từ 300 km trở xuống (độ sâu như USGS báo cáo).`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 10.702 sự kiện đã vẽ (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("quake_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    if (sidecar[i][0].toLowerCase().includes(q)) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 10.702 sự kiện của snapshot 2026-12-13.`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() sự kiện #${grow}:`, () => ({
+      mag: engine.point("quake", grow, C.mag), depth: engine.point("quake", grow, C.depth),
+      time: engine.point("quake", grow, C.time), tsunami: engine.point("quake", grow, C.tsunami),
+      sig: engine.point("quake", grow, C.sig), cls: engine.point("quake", grow, C.cls),
+    }));
+    const when = new Date(r.time).toISOString().replace("T", " ").slice(0, 19) + " UTC";
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `M ${r.mag < -900 ? "không rõ" : r.mag} · sâu ${r.depth} km · ${when} · sig ${fmt(r.sig)}` +
+      `${r.tsunami === 1 ? " · cờ sóng thần" : ""} · lớp ${meta.class_names[r.cls] || r.cls}` +
+      `\nUSGS: <a href="${sc[2]}" target="_blank" rel="noopener" style="color:#8fb4ff">${sc[3]} ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
