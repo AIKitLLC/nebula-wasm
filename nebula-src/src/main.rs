@@ -1422,6 +1422,34 @@ fn crossref_self_test() {
     println!("CROSSREF TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Airports: native self-test over the shipped airports.bin ----
+// Contract of ../airports/gen_airports.py: exactly 20,000 points
+// (selection documented there) at TRUE lon/lat directions on the
+// R=7.5 sphere; sizes by type rank in {0.05..0.16}; alpha 0.55;
+// colours exactly one of the 7 type palette colours.
+#[cfg(not(target_arch = "wasm32"))]
+fn airports_self_test() {
+    let path = std::env::var("NEBULA_AIRPORTS_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("airports.bin readable");
+    let pts = parse_points_bin(&bytes).expect("airports.bin parses");
+    assert_eq!(pts.len(), 20_000, "airports point count");
+    let cols: [(f32, f32, f32); 7] = [
+        (1.00, 0.85, 0.35), (0.55, 0.85, 1.00), (0.55, 0.95, 0.65), (1.00, 0.55, 0.85),
+        (0.35, 0.85, 0.95), (1.00, 0.65, 0.35), (0.55, 0.55, 0.60),
+    ];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "airports radius {r}");
+        assert!((0.049..=0.161).contains(&p.size), "airports size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "airports alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "airports colour not a type palette colour"
+        );
+    }
+    println!("AIRPORTS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- Earthquakes: native self-test over the shipped quake.bin ----
 // Contract of ../quake/gen_quake.py: exactly 10,702 points (ALL events
 // of the USGS past-month feed snapshot 2026-12-13) at TRUE lon/lat
@@ -2424,6 +2452,9 @@ async fn main() {
         if std::env::var("NEBULA_CROSSREF_FILE").is_ok() {
             crossref_self_test();
         }
+        if std::env::var("NEBULA_AIRPORTS_FILE").is_ok() {
+            airports_self_test();
+        }
         if std::env::var("NEBULA_QUAKE_FILE").is_ok() {
             quake_self_test();
         }
@@ -2538,6 +2569,7 @@ async fn main() {
     let mut met_mode = false;
     let mut hf_mode = false;
     let mut crossref_mode = false;
+    let mut airports_mode = false;
     let mut quake_mode = false;
     let (points, data_mode) = if live_movies {
         match bridge_build_points(-1) {
@@ -2555,7 +2587,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("quake.bin").await {
+        match macroquad::file::load_file("airports.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    airports_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("quake.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     quake_mode = true;
@@ -2681,6 +2721,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -2871,6 +2912,9 @@ async fn main() {
     }
     // Earthquakes: true-position globe of radius 7.5 — wide home so
     // the whole sphere fits the frame.
+    if airports_mode {
+        t_dist = 26.0;
+    }
     if quake_mode {
         t_dist = 26.0;
     }
@@ -3406,6 +3450,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if airports_mode {
+                    "NEBULA x Airports"
                 } else if quake_mode {
                     "NEBULA x Earthquakes"
                 } else if crossref_mode {

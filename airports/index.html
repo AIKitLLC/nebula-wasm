@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Airports — 86.517 sân bay OurAirports trên rulite WASM</title>
+<meta name="description" content="OurAirports: toàn bộ 86.517 sân bay/heliport toàn cầu (snapshot 2026-12-13, public domain) được rulite WASM query trực tiếp trong trang (group_by loại/quốc gia, lọc bay theo lịch, sân bay lớn, cao ≥ 10.000 ft, tra tên/IATA kèm point() và link OurAirports); bản đồ 3D vẽ 20.000 sân bay tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the airport map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: OurAirports — airports.csv (public domain, không cần key), chụp 2026-12-13 — toàn bộ 86.517 hàng của snapshot; dữ liệu do cộng đồng OurAirports duy trì nên các con số sẽ trôi<br>
+Bản đồ: 20.000 sân bay vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu + cỡ theo loại sân bay · Quy tắc chọn 20.000 điểm vẽ (tất định, ghi rõ): ưu tiên có mã IATA trước, rồi có bay theo lịch (scheduled_service = yes), rồi hạng loại (large &gt; medium &gt; small &gt; heliport &gt; seaplane &gt; balloonport &gt; closed), cuối cùng ident tăng dần · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 86.517 sân bay OurAirports ngay trong trang</h2>
+  <div>
+    <button id="b-type">Theo loại</button>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-sched">Có bay theo lịch</button>
+    <button id="b-large">Sân bay lớn</button>
+    <button id="b-elev">Cao ≥ 10.000 ft</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên / ident / IATA, ví dụ HIR…">
+    <button id="b-lookup">Tra sân bay</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu OurAirports…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { type: 1, cont: 2, ctry: 3, elev: 4, sched: 5, iata: 6, lat: 7, lon: 8 };
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("airports_cols.bin.gz"), fetch("airports_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("airports");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("airports", rowids);
+  for (let c = 0; c < 8; c++) {
+    engine.add_column("airports", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("airports", 0);
+  const loadMs = performance.now() - t0;
+  const t1 = meta.top1;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> sân bay OurAirports (snapshot 2026-12-13) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.scheduled_count)}</b> sân bay có bay theo lịch · <b>${fmt(meta.large_count)}</b> sân bay lớn (large_airport) · ` +
+    `<b>${fmt(meta.elev_ge_10000)}</b> sân bay cao ≥ 10.000 ft · <b>${fmt(meta.has_iata_count)}</b> sân bay có mã IATA. ` +
+    `Quốc gia nhiều sân bay nhất: Mỹ (US) ${fmt(meta.country_counts.US)}. Sân bay đầu tiên theo quy tắc chọn điểm vẽ: <b>${t1.name}</b> ` +
+    `(ident ${t1.ident}, IATA ${t1.iata}, ${t1.municipality}, cao ${t1.elev} ft). Bản đồ 3D phía trên vẽ ${fmt(meta.rendered)} sân bay tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-type").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by loại sân bay:", () => engine.group_by("airports", C.type, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.type_names[k] || ("loại " + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} loại.\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia:", () => engine.group_by("airports", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} mã quốc gia/vùng (iso_country, gồm mã trống). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k || "(trống)"}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-sched").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter scheduled_service = yes:", () =>
+    engine.filter_count_sum("airports", C.sched, "gt", 0.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} sân bay có bay theo lịch (scheduled_service như OurAirports ghi, snapshot 2026-12-13).`;
+};
+document.getElementById("b-large").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by loại → large_airport:", () => engine.group_by("airports", C.type, 0));
+  const li = Array.from(r.keys).indexOf(meta.type_names.indexOf("large_airport"));
+  out.innerHTML = html + `\n<b>${fmt(r.counts[li])}</b> / ${fmt(N)} sân bay thuộc loại large_airport.`;
+};
+document.getElementById("b-elev").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter độ cao ≥ 10.000 ft:", () =>
+    engine.filter_count_sum("airports", C.elev, "gt", 9999.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} sân bay có elevation_ft ≥ 10.000 (độ cao như OurAirports ghi; hàng thiếu độ cao mang sentinel −9999 trong cột, không lọt vào bộ lọc này).`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 86.517 sân bay (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("airports_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[1].toLowerCase() === q || (s[2] && s[2].toLowerCase() === q)) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 86.517 sân bay của snapshot 2026-12-13.`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() sân bay #${grow}:`, () => ({
+      type: engine.point("airports", grow, C.type), cont: engine.point("airports", grow, C.cont),
+      ctry: engine.point("airports", grow, C.ctry), elev: engine.point("airports", grow, C.elev),
+      sched: engine.point("airports", grow, C.sched), iata: engine.point("airports", grow, C.iata),
+      lat: engine.point("airports", grow, C.lat), lon: engine.point("airports", grow, C.lon),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `ident ${sc[1]} · IATA ${sc[2] || "—"} · loại ${meta.type_names[r.type] || r.type} · quốc gia ${meta.country_names[r.ctry] || r.ctry} (${meta.continent_names[r.cont] || r.cont})` +
+      ` · cao ${r.elev < -9000 ? "không rõ" : fmt(r.elev) + " ft"} · ${r.sched === 1 ? "có bay theo lịch" : "không bay theo lịch"} · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nOurAirports: <a href="https://ourairports.com/airports/${sc[1]}/" target="_blank" rel="noopener" style="color:#8fb4ff">${sc[1]} ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
