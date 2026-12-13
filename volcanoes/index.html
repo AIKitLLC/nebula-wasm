@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Volcanoes — 3.121 núi lửa Wikidata trên rulite WASM</title>
+<meta name="description" content="Wikidata (CC0, snapshot 2026-12-13): toàn bộ 3.121 núi lửa trên Trái Đất sau dedupe được rulite WASM query trực tiếp trong trang (group_by quốc gia / bậc độ cao, lọc độ cao ≥ 5.000 m và ≥ 3.000 m, tra tên kèm point() và link Wikidata theo QID); bản đồ 3D vẽ cả 3.121 núi lửa tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, màu theo bậc độ cao, cỡ điểm theo độ cao.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the volcano map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Wikidata (CC0 — dữ liệu cộng đồng, không có bảo chứng chính thức), truy vấn SPARQL núi lửa (P31/P279* của Q8072, có tọa độ P625), chụp 2026-12-13: 3.701 dòng thô / 3.193 QID duy nhất<br>
+Bản đồ: toàn bộ 3.121 núi lửa vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo bậc độ cao: thiếu độ cao = xám · &lt; 500 m = xanh lục · 500–1.499 m = vàng · 1.500–2.999 m = cam · ≥ 3.000 m = trắng; cỡ điểm = clamp(0,05 + độ cao/5000 × 0,13; 0,05; 0,18), thiếu độ cao → 0,05 · Quy tắc dedupe (tất định, ghi rõ): mỗi QID lấy dòng ĐẦU TIÊN trả về (tọa độ/độ cao/quốc gia đầu tiên), sắp xếp theo số QID tăng dần; loại 72 mục có tọa độ gắn globe ngoài Trái Đất (Sao Hỏa, Mặt Trăng…) hoặc ngoài miền kinh/vĩ độ; độ cao lấy lượng P2044 đầu tiên — Wikidata trộn đơn vị mét và foot nên 39 mục foot đã được đổi ×0,3048 về mét; độ cao thiếu ở 1.187 núi lửa (sentinel −9999); quốc gia thiếu ở 431 mục (mục từ điển “unknown”); 572 mục không có nhãn tiếng Anh nên nhãn hiển thị chính là mã QID · Núi lửa cao nhất trong dữ liệu đã dedupe là Llullaillaco 6.723 m — Ojos del Salado không xuất hiện trong kết quả truy vấn này · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 3.121 núi lửa Wikidata ngay trong trang</h2>
+  <div>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-etier">Theo bậc độ cao</button>
+    <button id="b-5000">Độ cao ≥ 5.000 m</button>
+    <button id="b-3000">Độ cao ≥ 3.000 m</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên núi lửa, ví dụ Llullaillaco…">
+    <button id="b-lookup">Tra núi lửa</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu núi lửa…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { ctry: 1, etier: 2, elev: 3, lat: 4, lon: 5, qid: 6 };
+const ETIER_NAMES = ["thiếu độ cao", "< 500 m", "500–1.499 m", "1.500–2.999 m", "≥ 3.000 m"];
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("volcanoes_cols.bin.gz"), fetch("volcanoes_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("volc");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("volc", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("volc", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("volc", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> núi lửa Wikidata (CC0, snapshot 2026-12-13; từ ${fmt(meta.sparql_rows)} dòng SPARQL thô, ${fmt(meta.unique_qids)} QID duy nhất, loại ${fmt(meta.excluded_non_earth)} mục ngoài Trái Đất) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.country_counts.Russia)}</b> ở Nga · <b>${fmt(meta.elev_ge_5000)}</b> núi lửa ≥ 5.000 m · <b>${fmt(meta.elev_ge_3000)}</b> ≥ 3.000 m · ` +
+    `độ cao thiếu ở <b>${fmt(meta.elev_missing)}</b> mục. Núi lửa cao nhất trong dữ liệu: <b>${s.name}</b> (${s.qid}, ${fmt(s.elevation_m)} m, vĩ ${s.lat} / kinh ${s.lon}). Bản đồ 3D phía trên vẽ toàn bộ ${fmt(meta.rendered)} núi lửa tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia:", () => engine.group_by("volc", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} mục quốc gia (gồm “unknown” = ${fmt(meta.country_counts.unknown)} mục Wikidata không ghi quốc gia P17). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-etier").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by bậc độ cao:", () => engine.group_by("volc", C.etier, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [`bậc ${k} — ${ETIER_NAMES[k] || k}`, r.counts[i]]).sort((a, b) => a[0].localeCompare(b[0]));
+  out.innerHTML = html + `\n${fmt(r.keys.length)} bậc độ cao (độ cao đã chuẩn hoá về mét; ${fmt(meta.foot_converted)} mục vốn ghi bằng foot đã đổi ×0,3048):\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-5000").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter độ cao ≥ 5.000 m:", () =>
+    engine.filter_count_sum("volc", C.elev, "gt", 4999.9999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} núi lửa ở độ cao ≥ 5.000 m (độ cao như Wikidata ghi, đã chuẩn hoá đơn vị, snapshot 2026-12-13). Cao nhất: Llullaillaco 6.723 m (Q214916, biên giới Chile–Argentina).`;
+};
+document.getElementById("b-3000").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter độ cao ≥ 3.000 m:", () =>
+    engine.filter_count_sum("volc", C.elev, "gt", 2999.9999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} núi lửa ở độ cao ≥ 3.000 m; độ cao thiếu ở <b>${fmt(meta.elev_missing)}</b> mục nên các mục đó không lọt vào bộ lọc này.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 3.121 núi lửa (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("volcanoes_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[3].toLowerCase() === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 3.121 núi lửa của snapshot 2026-12-13.`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() núi lửa #${grow}:`, () => ({
+      ctry: engine.point("volc", grow, C.ctry), etier: engine.point("volc", grow, C.etier),
+      elev: engine.point("volc", grow, C.elev),
+      lat: engine.point("volc", grow, C.lat), lon: engine.point("volc", grow, C.lon),
+      qid: engine.point("volc", grow, C.qid),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `quốc gia ${meta.country_names[r.ctry] || r.ctry} · độ cao ${r.elev < -9000 ? "không rõ (Wikidata không ghi P2044)" : fmt(r.elev) + " m"} · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nXem trên Wikidata: <a href="https://www.wikidata.org/wiki/Q${r.qid}" target="_blank" rel="noopener" style="color:#8fb4ff">Q${r.qid} ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>

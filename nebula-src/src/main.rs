@@ -1510,6 +1510,36 @@ fn power_self_test() {
     println!("POWER TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Volcanoes: native self-test over the shipped volcanoes.bin ----
+// Contract of ../volcanoes/gen_volcanoes.py: exactly 3,121 points
+// (ALL unique Earth-globe volcanoes of the Wikidata SPARQL snapshot
+// 2026-12-13 after the documented dedupe) at TRUE lon/lat directions
+// on the R=7.5 sphere; sizes clamp(0.05 + elevation_m/5000*0.13) in
+// [0.05, 0.18] (missing elevation -> 0.05); alpha 0.55; colours
+// exactly one of the 5 elevation-tier colours.
+#[cfg(not(target_arch = "wasm32"))]
+fn volcano_self_test() {
+    let path = std::env::var("NEBULA_VOLCANO_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("volcanoes.bin readable");
+    let pts = parse_points_bin(&bytes).expect("volcanoes.bin parses");
+    assert_eq!(pts.len(), 3_121, "volcano point count");
+    let cols: [(f32, f32, f32); 5] = [
+        (0.62, 0.62, 0.68), (0.35, 0.80, 0.45), (0.95, 0.85, 0.35), (1.00, 0.60, 0.30),
+        (1.00, 0.95, 1.00),
+    ];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "volcano radius {r}");
+        assert!((0.049..=0.181).contains(&p.size), "volcano size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "volcano alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "volcano colour not an elevation-tier palette colour"
+        );
+    }
+    println!("VOLCANO TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- GHCN: native self-test over the shipped ghcn.bin ----
 // Contract of ../ghcn/gen_ghcn.py: exactly 20,000 points
 // (selection documented there) at TRUE lon/lat directions on the
@@ -2550,6 +2580,9 @@ async fn main() {
         if std::env::var("NEBULA_POWER_FILE").is_ok() {
             power_self_test();
         }
+        if std::env::var("NEBULA_VOLCANO_FILE").is_ok() {
+            volcano_self_test();
+        }
         if std::env::var("NEBULA_GHCN_FILE").is_ok() {
             ghcn_self_test();
         }
@@ -2671,6 +2704,7 @@ async fn main() {
     let mut cities_mode = false;
     let mut power_mode = false;
     let mut ghcn_mode = false;
+    let mut volcano_mode = false;
     let mut quake_mode = false;
     let (points, data_mode) = if live_movies {
         match bridge_build_points(-1) {
@@ -2688,7 +2722,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("ghcn.bin").await {
+        match macroquad::file::load_file("volcanoes.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    volcano_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("ghcn.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     ghcn_mode = true;
@@ -2846,6 +2888,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -3050,6 +3093,10 @@ async fn main() {
     }
     // GHCN: true-position globe of radius 7.5 — same wide home.
     if ghcn_mode {
+        t_dist = 26.0;
+    }
+    // Volcanoes: true-position globe of radius 7.5 — same wide home.
+    if volcano_mode {
         t_dist = 26.0;
     }
     if airports_mode {
@@ -3590,6 +3637,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if volcano_mode {
+                    "NEBULA x Volcanoes"
                 } else if ghcn_mode {
                     "NEBULA x GHCN"
                 } else if power_mode {
