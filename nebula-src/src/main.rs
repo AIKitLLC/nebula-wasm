@@ -1571,6 +1571,38 @@ fn unesco_self_test() {
     println!("UNESCO TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Meteorites: native self-test over the shipped meteorites.bin ----
+// Contract of ../meteorites/gen_meteorites.py: exactly 20,000 points
+// (the 20,000 heaviest of the 32,187 kept NASA Meteorite Landings
+// rows, snapshot 2026-12-13; kept = reclat/reclong parse and are not
+// exactly (0,0); sort = mass desc with missing mass as 0, tie-break
+// NASA id asc) at TRUE lon/lat directions on the R=7.5 sphere; sizes
+// 0.06 + log-mass band*0.012 in {0.06, 0.072, 0.084, 0.096, 0.108};
+// alpha 0.55; colours exactly one of the 5 log-mass band colours.
+#[cfg(not(target_arch = "wasm32"))]
+fn meteorites_self_test() {
+    let path = std::env::var("NEBULA_METEORITES_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("meteorites.bin readable");
+    let pts = parse_points_bin(&bytes).expect("meteorites.bin parses");
+    assert_eq!(pts.len(), 20_000, "meteorites point count");
+    let cols: [(f32, f32, f32); 5] = [
+        (0.35, 0.80, 0.45), (0.95, 0.85, 0.35), (1.00, 0.60, 0.30), (0.55, 0.75, 1.00),
+        (1.00, 0.95, 1.00),
+    ];
+    let sizes: [f32; 5] = [0.06, 0.072, 0.084, 0.096, 0.108];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "meteorites radius {r}");
+        assert!(sizes.iter().any(|sz| (p.size - sz).abs() < 1e-6), "meteorites size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "meteorites alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "meteorites colour not a log-mass band palette colour"
+        );
+    }
+    println!("METEORITES TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- Flight Routes: native self-test over the shipped routes.bin ----
 // Contract of ../routes/gen_routes.py: exactly 20,000 points sampled
 // ALONG great-circle arcs between unique airport pairs of the
@@ -2652,6 +2684,9 @@ async fn main() {
         if std::env::var("NEBULA_UNESCO_FILE").is_ok() {
             unesco_self_test();
         }
+        if std::env::var("NEBULA_METEORITES_FILE").is_ok() {
+            meteorites_self_test();
+        }
         if std::env::var("NEBULA_ROUTES_FILE").is_ok() {
             routes_self_test();
         }
@@ -2778,6 +2813,7 @@ async fn main() {
     let mut ghcn_mode = false;
     let mut volcano_mode = false;
     let mut unesco_mode = false;
+    let mut meteorites_mode = false;
     let mut routes_mode = false;
     let mut quake_mode = false;
     let (points, data_mode) = if live_movies {
@@ -2796,7 +2832,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("unesco.bin").await {
+        match macroquad::file::load_file("meteorites.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    meteorites_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("unesco.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     unesco_mode = true;
@@ -2978,6 +3022,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -3193,6 +3238,10 @@ async fn main() {
     }
     // UNESCO: true-position globe of radius 7.5 — same wide home.
     if unesco_mode {
+        t_dist = 26.0;
+    }
+    // Meteorites: true-position globe of radius 7.5 — same wide home.
+    if meteorites_mode {
         t_dist = 26.0;
     }
     // Flight Routes: arc samples around the R=7.5 sphere (with the
@@ -3740,6 +3789,8 @@ async fn main() {
                     "NEBULA x Movies LIVE"
                 } else if unesco_mode {
                     "NEBULA x UNESCO"
+                } else if meteorites_mode {
+                    "NEBULA x Meteorites"
                 } else if routes_mode {
                     "NEBULA x Flight Routes"
                 } else if volcano_mode {

@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Meteorites — 32.187 thiên thạch NASA/Meteoritical Society trên rulite WASM</title>
+<meta name="description" content="NASA Meteorite Landings (dữ liệu Meteoritical Society qua NASA Open Data, public domain, snapshot 2026-12-13): 32.187 thiên thạch có tọa độ được rulite WASM query trực tiếp trong trang (group_by lớp recclass / kiểu rơi Fell-Found, lọc khối lượng ≥ 1.000.000 g, tra tên kèm point()); bản đồ 3D vẽ 20.000 thiên thạch nặng nhất tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, màu theo dải khối lượng log.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the Meteorites map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: NASA Meteorite Landings (dữ liệu của Meteoritical Society phát hành qua NASA Open Data, public domain), chụp 2026-12-13: 45.716 dòng CSV thô<br>
+Bản đồ: 20.000 thiên thạch NẶNG NHẤT (trong 32.187 dòng giữ lại) vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu + cỡ theo dải khối lượng log: &lt; 100 g = xanh lục · 100–&lt;1.000 g = vàng · 1.000–&lt;10.000 g = cam · 10.000–&lt;100.000 g = xanh lam · ≥ 100.000 g = trắng; cỡ điểm = 0,06 + bậc × 0,012 · QUY TẮC GIỮ DÒNG (ghi rõ): chỉ giữ dòng mà reclat/reclong đọc được thành số thực VÀ không đúng bằng (0,0) — loại 13.529 dòng thiếu tọa độ hoặc tọa độ (0,0); thứ tự dòng giữ nguyên thứ tự file CSV gốc · Khối lượng: 32.068/32.187 dòng có khối lượng (119 dòng thiếu được lưu bằng sentinel −1 trong cột rulite và tính là 0 khi sắp xếp); năm rơi/tìm thấy có ở 32.037 dòng, trải 0860–2013 (thiếu năm = sentinel 0) · “Fell” nghĩa là cú rơi được CHỨNG KIẾN (1.096 dòng), “Found” là tìm thấy sau (31.091 dòng) · Tọa độ là vị trí rơi/tìm thấy như Meteoritical Society ghi nhận — với các mẫu tìm thấy từ lâu, tọa độ có thể chỉ xấp xỉ · Thiên thạch lớn nhất trong tập giữ lại: Hoba (Namibia, 60.000.000 g = 60 tấn, năm 1920, lớp Iron, IVB) · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 32.187 thiên thạch ngay trong trang</h2>
+  <div>
+    <button id="b-recclass">Theo lớp recclass (top)</button>
+    <button id="b-fall">Theo kiểu rơi Fell / Found</button>
+    <button id="b-big">Khối lượng ≥ 1.000.000 g</button>
+    <button id="b-fell">Chỉ Fell (chứng kiến rơi)</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên thiên thạch, ví dụ Hoba…">
+    <button id="b-lookup">Tra thiên thạch</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu thiên thạch…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { nid: 1, mass: 2, year: 3, fall: 4, rc: 5, lat: 6, lon: 7 };
+const DATASET_URL = "https://data.nasa.gov/dataset/meteorite-landings";
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("meteorites_cols.bin.gz"), fetch("meteorites_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("meteorites");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("meteorites", rowids);
+  for (let c = 0; c < 7; c++) {
+    engine.add_column("meteorites", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("meteorites", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> thiên thạch có tọa độ (từ ${fmt(meta.csv_rows)} dòng CSV thô, loại ${fmt(meta.excluded_no_coord)} dòng thiếu tọa độ hoặc (0,0)) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.recclass_counts.L6)}</b> thiên thạch lớp L6 (lớp đông nhất trong <b>${fmt(Object.keys(meta.recclass_counts).length)}</b> lớp recclass) · <b>${fmt(meta.fall_counts.Fell)}</b> Fell (chứng kiến rơi) / <b>${fmt(meta.fall_counts.Found)}</b> Found · <b>${fmt(meta.mass_ge_1e6)}</b> thiên thạch nặng ≥ 1.000.000 g. ` +
+    `Lớn nhất: <b>${s.name}</b> (NASA id ${fmt(s.nasa_id)}, ${fmt(s.mass_g)} g, lớp ${s.recclass}, năm ${s.year}, vĩ ${s.lat} / kinh ${s.lon}). Bản đồ 3D phía trên vẽ ${fmt(meta.rendered)} thiên thạch nặng nhất tại vị trí thật; panel này query toàn bộ ${fmt(N)} dòng. Chọn một query:`;
+}
+
+document.getElementById("b-recclass").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by recclass:", () => engine.group_by("meteorites", C.rc, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.recclass_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} lớp recclass. Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-fall").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by fall:", () => engine.group_by("meteorites", C.fall, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.fall_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} kiểu: Fell = cú rơi được chứng kiến tận mắt, Found = tìm thấy sau trên mặt đất:\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-big").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter khối lượng ≥ 1.000.000 g:", () =>
+    engine.filter_count_sum("meteorites", C.mass, "gt", 999999.9999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} thiên thạch nặng ≥ 1.000.000 g (1 tấn) — đứng đầu là Hoba 60.000.000 g (60 tấn, Namibia, 1920).`;
+};
+document.getElementById("b-fell").onclick = () => {
+  if (!engine) return;
+  const fellId = meta.fall_names.indexOf("Fell");
+  const { r, html } = timed("filter fall == Fell:", () =>
+    engine.filter_count_sum("meteorites", C.fall, "eq", fellId, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} thiên thạch thuộc nhóm Fell — cú rơi được chứng kiến (phần còn lại, ${fmt(N - r)}, là Found: tìm thấy sau).`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 32.187 thiên thạch (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("meteorites_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || String(s[2]) === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 32.187 thiên thạch có tọa độ của snapshot 2026-12-13.`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[3];
+    const { r, html } = timed(`point() thiên thạch #${grow}:`, () => ({
+      nid: engine.point("meteorites", grow, C.nid), mass: engine.point("meteorites", grow, C.mass),
+      year: engine.point("meteorites", grow, C.year), fall: engine.point("meteorites", grow, C.fall),
+      rc: engine.point("meteorites", grow, C.rc),
+      lat: engine.point("meteorites", grow, C.lat), lon: engine.point("meteorites", grow, C.lon),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `NASA id ${fmt(r.nid)} · lớp ${meta.recclass_names[r.rc] || r.rc} · khối lượng ${r.mass < 0 ? "không rõ (sentinel −1)" : fmt(r.mass) + " g"} · ${meta.fall_names[r.fall] || r.fall}${r.year ? " · năm " + fmt(r.year) : " · năm không rõ"} · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nNguồn dữ liệu: <a href="${DATASET_URL}" target="_blank" rel="noopener" style="color:#8fb4ff">NASA Meteorite Landings ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
