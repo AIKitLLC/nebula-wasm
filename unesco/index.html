@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × UNESCO — 5.894 mục Di sản Thế giới Wikidata trên rulite WASM</title>
+<meta name="description" content="Wikidata (CC0, snapshot 2026-12-13): toàn bộ 5.894 mục có mã UNESCO P757 và tọa độ trên Trái Đất sau dedupe được rulite WASM query trực tiếp trong trang (group_by quốc gia / dải mã UNESCO, lọc mã cơ sở < 200 và ≥ 1.400, tra tên kèm point() và link Wikidata theo QID); bản đồ 3D vẽ cả 5.894 mục tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, màu theo dải mã UNESCO.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the UNESCO map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Wikidata (CC0 — dữ liệu cộng đồng, không có bảo chứng chính thức), truy vấn SPARQL các mục có mã Di sản Thế giới UNESCO (P757) và tọa độ (P625), chụp 2026-12-13: 6.737 dòng thô / 5.909 QID duy nhất<br>
+Bản đồ: toàn bộ 5.894 mục vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo dải mã UNESCO cơ sở (số dẫn đầu của mã P757 — mã cấp theo thứ tự ghi danh nên dải mã là xấp xỉ thứ tự thời gian, KHÔNG phải năm ghi danh đã kiểm chứng): &lt; 200 = xanh lục · 200–599 = vàng · 600–999 = cam · 1.000–1.399 = xanh lam · ≥ 1.400 = trắng; cỡ điểm = 0,06 + bậc × 0,012 · Quy tắc dedupe (tất định, ghi rõ): mỗi QID lấy dòng ĐẦU TIÊN trả về, sắp xếp theo số QID tăng dần; loại 15 mục có tọa độ không phải điểm Trái Đất thuần (tham chiếu globe khác / ngoài miền kinh/vĩ độ) · TRUNG THỰC VỀ SỐ LƯỢNG: 5.894 là số MỤC Wikidata — các di sản nối tiếp (serial sites) có nhiều mục thành phần mang cùng một mã cơ sở (ví dụ hàng trăm nhà thờ của tuyến Camino mã 430ter ở Tây Ban Nha), nên 5.894 mục chỉ ứng với 5.744 mã P757 phân biệt / 1.269 mã cơ sở, và KHÁC với số địa danh trong danh sách chính thức của UNESCO (khoảng 1.248 địa danh vào năm 2025) · NĂM GHI DANH: Wikidata không có dữ liệu tin cậy cho cột này (qualifier thời điểm P585 trên tuyên bố công nhận P1435 chỉ có ở 2 mục; P571 là năm hình thành của địa điểm, không phải năm ghi danh) nên trang này KHÔNG hiển thị năm ghi danh · 645 mục không có nhãn tiếng Anh nên nhãn hiển thị chính là mã QID; quốc gia (P17) có ở cả 5.894 mục · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 5.894 mục Di sản Thế giới Wikidata ngay trong trang</h2>
+  <div>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-tier">Theo dải mã UNESCO</button>
+    <button id="b-early">Mã cơ sở &lt; 200 (sớm nhất)</button>
+    <button id="b-late">Mã cơ sở ≥ 1.400</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên di sản, ví dụ Galapagos Islands…">
+    <button id="b-lookup">Tra di sản</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu UNESCO…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { ctry: 1, tier: 2, base: 3, lat: 4, lon: 5, qid: 6 };
+const TIER_NAMES = ["mã < 200 (ghi danh sớm nhất)", "mã 200–599", "mã 600–999", "mã 1.000–1.399", "mã ≥ 1.400"];
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("unesco_cols.bin.gz"), fetch("unesco_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("unesco");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("unesco", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("unesco", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("unesco", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> mục Di sản Thế giới từ Wikidata (CC0, snapshot 2026-12-13; từ ${fmt(meta.sparql_rows)} dòng SPARQL thô, ${fmt(meta.unique_qids)} QID duy nhất, loại ${fmt(meta.excluded_non_earth)} mục ngoài Trái Đất) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.country_counts.Spain)}</b> mục ở Tây Ban Nha (phần lớn là mục thành phần của các di sản nối tiếp) · <b>${fmt(Object.keys(meta.country_counts).length)}</b> quốc gia · <b>${fmt(meta.distinct_base_ids)}</b> mã UNESCO cơ sở phân biệt. ` +
+    `Mục có mã UNESCO nhỏ nhất: <b>${s.name}</b> (${s.qid}, mã ${s.unesco_id}, ${s.country}, vĩ ${s.lat} / kinh ${s.lon}). Bản đồ 3D phía trên vẽ toàn bộ ${fmt(meta.rendered)} mục tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia:", () => engine.group_by("unesco", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} quốc gia (P17). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Tây Ban Nha cao bất thường vì hàng trăm mục thành phần của tuyến Camino de Santiago, mã 430ter, mỗi mục là một QID riêng.)`;
+};
+document.getElementById("b-tier").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by dải mã UNESCO:", () => engine.group_by("unesco", C.tier, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [`bậc ${k} — ${TIER_NAMES[k] || k}`, r.counts[i]]).sort((a, b) => a[0].localeCompare(b[0]));
+  out.innerHTML = html + `\n${fmt(r.keys.length)} dải mã cơ sở (số dẫn đầu của mã P757; mã cấp theo thứ tự ghi danh nên đây là xấp xỉ thứ tự thời gian, không phải năm đã kiểm chứng):\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-early").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter mã cơ sở < 200:", () =>
+    engine.filter_count_sum("unesco", C.base, "lt", 200, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} mục mang mã UNESCO cơ sở < 200 — nhóm được ghi danh sớm nhất (mã 1 = Galapagos Islands, Q38095, Ecuador).`;
+};
+document.getElementById("b-late").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter mã cơ sở ≥ 1.400:", () =>
+    engine.filter_count_sum("unesco", C.base, "gt", 1399.9999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} mục mang mã UNESCO cơ sở ≥ 1.400 — nhóm mã mới nhất trong snapshot 2026-12-13.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 5.894 mục di sản (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("unesco_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[3].toLowerCase() === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 5.894 mục của snapshot 2026-12-13.`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() di sản #${grow}:`, () => ({
+      ctry: engine.point("unesco", grow, C.ctry), tier: engine.point("unesco", grow, C.tier),
+      base: engine.point("unesco", grow, C.base),
+      lat: engine.point("unesco", grow, C.lat), lon: engine.point("unesco", grow, C.lon),
+      qid: engine.point("unesco", grow, C.qid),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `quốc gia ${meta.country_names[r.ctry] || r.ctry} · mã UNESCO ${sc[2]} (mã cơ sở ${fmt(r.base)}, ${TIER_NAMES[r.tier] || r.tier}) · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nXem trên Wikidata: <a href="https://www.wikidata.org/wiki/Q${r.qid}" target="_blank" rel="noopener" style="color:#8fb4ff">Q${r.qid} ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
