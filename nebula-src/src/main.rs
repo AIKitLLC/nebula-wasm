@@ -1603,6 +1603,41 @@ fn meteorites_self_test() {
     println!("METEORITES TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Satellites: native self-test over the shipped satellites.bin ----
+// Contract of ../satellites/gen_satellites.py: exactly 20,000 points
+// (systematic sample of the 35,097 kept CelesTrak SATCAT rows,
+// snapshot 2026-12-14; kept = DECAY_DATE empty AND PERIGEE/APOGEE/
+// INCLINATION parse; sample = kept sorted by NORAD asc, indices
+// floor(i*35097/20000)) at SCHEMATIC directions (SATCAT has no live
+// positions: lat/lon derived deterministically from NORAD hash +
+// inclination tilt, radius = 7.5 + 1.1*log10(1+mean_alt/100),
+// log-compressed, NOT to scale — radii lie in [7.94, 12.25] for this
+// snapshot); sizes exactly one of the 4 altitude-band sizes
+// {0.06, 0.08, 0.11, 0.14}; alpha 0.55; colours exactly one of the
+// 4 OBJECT_TYPE colours.
+#[cfg(not(target_arch = "wasm32"))]
+fn satellites_self_test() {
+    let path = std::env::var("NEBULA_SATELLITES_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("satellites.bin readable");
+    let pts = parse_points_bin(&bytes).expect("satellites.bin parses");
+    assert_eq!(pts.len(), 20_000, "satellites point count");
+    let cols: [(f32, f32, f32); 4] = [
+        (1.00, 0.35, 0.45), (0.45, 0.85, 1.00), (1.00, 0.65, 0.30), (0.75, 0.75, 0.75),
+    ];
+    let sizes: [f32; 4] = [0.06, 0.08, 0.11, 0.14];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((7.9..=12.3).contains(&r), "satellites radius {r}");
+        assert!(sizes.iter().any(|sz| (p.size - sz).abs() < 1e-6), "satellites size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "satellites alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "satellites colour not an OBJECT_TYPE palette colour"
+        );
+    }
+    println!("SATELLITES TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- Flight Routes: native self-test over the shipped routes.bin ----
 // Contract of ../routes/gen_routes.py: exactly 20,000 points sampled
 // ALONG great-circle arcs between unique airport pairs of the
@@ -2687,6 +2722,9 @@ async fn main() {
         if std::env::var("NEBULA_METEORITES_FILE").is_ok() {
             meteorites_self_test();
         }
+        if std::env::var("NEBULA_SATELLITES_FILE").is_ok() {
+            satellites_self_test();
+        }
         if std::env::var("NEBULA_ROUTES_FILE").is_ok() {
             routes_self_test();
         }
@@ -2814,6 +2852,7 @@ async fn main() {
     let mut volcano_mode = false;
     let mut unesco_mode = false;
     let mut meteorites_mode = false;
+    let mut satellites_mode = false;
     let mut routes_mode = false;
     let mut quake_mode = false;
     let (points, data_mode) = if live_movies {
@@ -2832,7 +2871,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("meteorites.bin").await {
+        match macroquad::file::load_file("satellites.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    satellites_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("meteorites.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     meteorites_mode = true;
@@ -3022,6 +3069,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -3242,6 +3290,11 @@ async fn main() {
     }
     // Meteorites: true-position globe of radius 7.5 — same wide home.
     if meteorites_mode {
+        t_dist = 26.0;
+    }
+    // Satellites: schematic orbital shells out to radius ~12.25 —
+    // same wide home as the other globe demos.
+    if satellites_mode {
         t_dist = 26.0;
     }
     // Flight Routes: arc samples around the R=7.5 sphere (with the
@@ -3787,6 +3840,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if satellites_mode {
+                    "NEBULA x Satellites"
                 } else if unesco_mode {
                     "NEBULA x UNESCO"
                 } else if meteorites_mode {

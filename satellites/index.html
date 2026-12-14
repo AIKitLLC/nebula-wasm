@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Satellites — 35.097 vật thể đang bay CelesTrak SATCAT trên rulite WASM</title>
+<meta name="description" content="CelesTrak SATCAT (Data: CelesTrak (Dr. T.S. Kelso), snapshot 2026-12-14): 35.097 vật thể còn đang bay được rulite WASM query trực tiếp trong trang (group_by loại vật thể / chủ sở hữu, lọc PAY, dải GEO, quỹ đạo nghịch hành); bản đồ 3D vẽ 20.000 vật thể lấy mẫu tất định trên các vỏ quỹ đạo MINH HỌA — SATCAT không chứa vị trí trực tiếp, vị trí điểm là công thức tất định ghi rõ trên trang, bán kính nén log, không đúng tỉ lệ.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the Satellites map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Data: CelesTrak (Dr. T.S. Kelso) — SATCAT CSV chụp 2026-12-14: 71.649 dòng, 35.723 vật thể còn bay<br>
+<b>CẢNH BÁO TRUNG THỰC — VỊ TRÍ LÀ MINH HỌA, KHÔNG PHẢI VỊ TRÍ THẬT:</b> SATCAT chỉ chứa thông số quỹ đạo (độ nghiêng, cận điểm, viễn điểm, chu kỳ), KHÔNG chứa vị trí trực tiếp của vệ tinh. Vị trí từng điểm trên bản đồ được SUY RA tất định bằng công thức công bố: nghiêng hiệu dụng = min(độ nghiêng, 180 − độ nghiêng); kinh độ giả = hàm băm của số NORAD × 360 − 180; vĩ độ giả = nghiêng hiệu dụng × sin(2π × băm thứ hai); bán kính = 7,5 + 1,1 × log₁₀(1 + độ cao trung bình/100) — <b>nén log, KHÔNG đúng tỉ lệ</b>. Chỉ độ nghiêng, dải độ cao và loại vật thể là dữ liệu thật; điểm nằm ở đâu trên vỏ là minh họa tất định · Bản đồ: đúng 20.000 điểm = mẫu hệ thống của 35.097 dòng giữ lại (sắp theo số NORAD tăng dần, lấy chỉ số ⌊i × 35.097/20.000⌋) · Màu theo loại: PAY (vệ tinh/tải) = xanh lơ · R/B (thân tên lửa) = cam · DEB (mảnh vỡ) = đỏ hồng · UNK = xám; cỡ theo dải độ cao trung bình: LEO &lt; 2.000 km = 0,06 · MEO 2.000–&lt;35.700 = 0,08 · GEO 35.700–36.000 = 0,11 · HEO &gt; 36.000 km = 0,14 · QUY TẮC GIỮ DÒNG (ghi rõ): DECAY_DATE trống (còn bay) VÀ PERIGEE/APOGEE/INCLINATION đều đọc được thành số — giữ 35.097 dòng, loại 626 dòng còn bay nhưng thiếu thông số quỹ đạo · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 35.097 vật thể đang bay ngay trong trang</h2>
+  <div>
+    <button id="b-type">Theo loại vật thể</button>
+    <button id="b-owner">Theo chủ sở hữu (top)</button>
+    <button id="b-pay">Chỉ PAY</button>
+    <button id="b-geo">Dải GEO 35.700–36.000 km</button>
+    <button id="b-retro">Nghịch hành (nghiêng ≥ 90°)</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên / số NORAD, ví dụ ZARYA hoặc 25544…">
+    <button id="b-lookup">Tra vật thể</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu SATCAT…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { norad: 1, type: 2, owner: 3, year: 4, period: 5, inc: 6, ap: 7, pe: 8 };
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("satellites_cols.bin.gz"), fetch("satellites_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("satellites");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("satellites", rowids);
+  for (let c = 0; c < 8; c++) {
+    engine.add_column("satellites", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("satellites", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> vật thể còn bay (từ ${fmt(meta.csv_rows)} dòng SATCAT, ${fmt(meta.in_orbit)} còn bay, loại ${fmt(meta.excluded_bad_orbit)} dòng thiếu thông số quỹ đạo) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.type_counts.PAY)}</b> PAY · <b>${fmt(meta.type_counts.DEB)}</b> mảnh vỡ DEB · <b>${fmt(meta.type_counts["R/B"])}</b> thân tên lửa R/B · chủ lớn nhất: US <b>${fmt(meta.owner_counts.US)}</b> trong <b>${fmt(Object.keys(meta.owner_counts).length)}</b> chủ sở hữu · <b>${fmt(meta.geo_count)}</b> vật thể ở dải GEO · <b>${fmt(meta.retrograde_count)}</b> nghịch hành. ` +
+    `Nổi tiếng nhất: <b>${s.name}</b> (NORAD ${fmt(s.norad)}, ISS, phóng ${s.launch_year}, nghiêng ${s.inclination}°, cận ${fmt(s.perigee)} / viễn ${fmt(s.apogee)} km, chu kỳ ${s.period} phút). Bản đồ 3D vẽ ${fmt(meta.rendered)} điểm MINH HỌA (xem cảnh báo vị trí ở góc phải); panel này query toàn bộ ${fmt(N)} dòng. Chọn một query:`;
+}
+
+document.getElementById("b-type").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by loại vật thể:", () => engine.group_by("satellites", C.type, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.type_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} loại: PAY = vệ tinh/tải đang hoạt động hoặc đã ngừng, R/B = thân tên lửa, DEB = mảnh vỡ, UNK = chưa rõ:\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-owner").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by chủ sở hữu:", () => engine.group_by("satellites", C.owner, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.owner_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} chủ sở hữu (mã CelesTrak). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-pay").onclick = () => {
+  if (!engine) return;
+  const payId = meta.type_names.indexOf("PAY");
+  const { r, html } = timed("filter type == PAY:", () =>
+    engine.filter_count_sum("satellites", C.type, "eq", payId, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} vật thể là PAY (vệ tinh/tải); phần còn lại là mảnh vỡ và thân tên lửa.`;
+};
+document.getElementById("b-geo").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("dải GEO qua slice perigee+apogee:", () => {
+    const pes = engine.slice_values("satellites", 0, N, C.pe);
+    const aps = engine.slice_values("satellites", 0, N, C.ap);
+    let n = 0;
+    for (let i = 0; i < N; i++) { const m = (aps[i] + pes[i]) / 2; if (m >= 35700 && m <= 36000) n++; }
+    return n;
+  });
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} vật thể có độ cao trung bình (cận+viễn)/2 trong dải GEO 35.700–36.000 km.`;
+};
+document.getElementById("b-retro").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter inclination ≥ 90°:", () =>
+    engine.filter_count_sum("satellites", C.inc, "gt", 89.999999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} vật thể bay nghịch hành (độ nghiêng ≥ 90°, ngược chiều quay Trái Đất).`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 35.097 vật thể (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("satellites_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || String(s[2]) === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 35.097 vật thể còn bay của snapshot 2026-12-14.`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[3];
+    const { r, html } = timed(`point() vật thể #${grow}:`, () => ({
+      norad: engine.point("satellites", grow, C.norad), type: engine.point("satellites", grow, C.type),
+      owner: engine.point("satellites", grow, C.owner), year: engine.point("satellites", grow, C.year),
+      period: engine.point("satellites", grow, C.period), inc: engine.point("satellites", grow, C.inc),
+      ap: engine.point("satellites", grow, C.ap), pe: engine.point("satellites", grow, C.pe),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `NORAD ${fmt(r.norad)} · loại ${meta.type_names[r.type] || r.type} · chủ ${meta.owner_names[r.owner] || r.owner} · phóng ${r.year || "không rõ"} · nghiêng ${r.inc}° · cận ${fmt(r.pe)} / viễn ${fmt(r.ap)} km · chu kỳ ${r.period} phút` +
+      `\nNguồn dữ liệu: <a href="https://celestrak.org/satcat/search.php?CATNR=${r.norad}" target="_blank" rel="noopener" style="color:#8fb4ff">CelesTrak SATCAT ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
