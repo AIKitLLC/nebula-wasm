@@ -1634,6 +1634,37 @@ fn peaks_self_test() {
     println!("PEAKS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Stadiums: native self-test over the shipped stadiums.bin ----
+// Contract of ../stadiums/gen_stadiums.py: exactly 7,859 points (ALL
+// deduped Earth-globe Wikidata stadiums with both P625 and a numeric
+// P1083 capacity, snapshot 2026-12-18; sort QID numeric asc) at TRUE
+// lon/lat directions on the R=7.5 sphere; sizes 0.06 +
+// capacity_tier*0.012 in {0.06, 0.072, 0.084, 0.096, 0.108, 0.12};
+// alpha 0.55; colours exactly one of the 6 capacity-tier colours.
+#[cfg(not(target_arch = "wasm32"))]
+fn stadiums_self_test() {
+    let path = std::env::var("NEBULA_STADIUMS_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("stadiums.bin readable");
+    let pts = parse_points_bin(&bytes).expect("stadiums.bin parses");
+    assert_eq!(pts.len(), 7_859, "stadiums point count");
+    let cols: [(f32, f32, f32); 6] = [
+        (0.55, 0.70, 0.85), (0.35, 0.80, 0.45), (0.95, 0.85, 0.35), (1.00, 0.60, 0.30),
+        (1.00, 0.45, 0.35), (1.00, 0.95, 1.00),
+    ];
+    let sizes: [f32; 6] = [0.06, 0.072, 0.084, 0.096, 0.108, 0.12];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "stadiums radius {r}");
+        assert!(sizes.iter().any(|sz| (p.size - sz).abs() < 1e-6), "stadiums size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "stadiums alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "stadiums colour not a capacity-tier palette colour"
+        );
+    }
+    println!("STADIUMS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- Meteorites: native self-test over the shipped meteorites.bin ----
 // Contract of ../meteorites/gen_meteorites.py: exactly 20,000 points
 // (the 20,000 heaviest of the 32,187 kept NASA Meteorite Landings
@@ -2904,6 +2935,9 @@ async fn main() {
         if std::env::var("NEBULA_PEAKS_FILE").is_ok() {
             peaks_self_test();
         }
+        if std::env::var("NEBULA_STADIUMS_FILE").is_ok() {
+            stadiums_self_test();
+        }
         if std::env::var("NEBULA_METEORITES_FILE").is_ok() {
             meteorites_self_test();
         }
@@ -3047,6 +3081,7 @@ async fn main() {
     let mut unesco_mode = false;
     let mut lighthouses_mode = false;
     let mut peaks_mode = false;
+    let mut stadiums_mode = false;
     let mut meteorites_mode = false;
     let mut satellites_mode = false;
     let mut openalex_mode = false;
@@ -3070,7 +3105,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("peaks.bin").await {
+        match macroquad::file::load_file("stadiums.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    stadiums_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("peaks.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     peaks_mode = true;
@@ -3337,6 +3380,7 @@ async fn main() {
             },
             },
             },
+            },
         }
     };
     let mut total_points = points.len();
@@ -3550,6 +3594,10 @@ async fn main() {
     }
     // Peaks: true-position globe of radius 7.5 — same wide home.
     if peaks_mode {
+        t_dist = 26.0;
+    }
+    // Stadiums: true-position globe of radius 7.5 — same wide home.
+    if stadiums_mode {
         t_dist = 26.0;
     }
     // Meteorites: true-position globe of radius 7.5 — same wide home.
@@ -4112,6 +4160,8 @@ async fn main() {
                     "NEBULA x OpenAlex"
                 } else if satellites_mode {
                     "NEBULA x Satellites"
+                } else if stadiums_mode {
+                    "NEBULA x Stadiums"
                 } else if peaks_mode {
                     "NEBULA x Peaks"
                 } else if lighthouses_mode {
