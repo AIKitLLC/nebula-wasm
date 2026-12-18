@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Lighthouses — 9.837 ngọn hải đăng Wikidata trên rulite WASM</title>
+<meta name="description" content="Wikidata (CC0, snapshot 2026-12-18): toàn bộ 9.837 ngọn hải đăng có tọa độ trên Trái Đất sau dedupe được rulite WASM query trực tiếp trong trang (group_by quốc gia / thế kỷ xây dựng, lọc cao ≥ 50 m và xây từ 1950, tra tên kèm point() và link Wikidata theo QID); bản đồ 3D vẽ cả 9.837 ngọn tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, màu theo thế kỷ xây dựng.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the Lighthouses map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Wikidata (CC0 — dữ liệu cộng đồng, không có bảo chứng chính thức), truy vấn SPARQL các mục là hải đăng (P31/P279* của Q39715) có tọa độ (P625), chụp 2026-12-18: 11.550 dòng thô / 9.838 QID duy nhất<br>
+Bản đồ: toàn bộ 9.837 ngọn vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo THẾ KỶ XÂY DỰNG (năm khởi công P571): chưa rõ năm = xám · trước 1800 = xanh lục · 1800–1899 = vàng · 1900–1949 = cam · từ 1950 = trắng; cỡ điểm = 0,06 + bậc × 0,012 · Quy tắc dedupe (tất định, ghi rõ): mỗi QID lấy dòng ĐẦU TIÊN trả về, sắp xếp theo số QID tăng dần; loại 1 mục có tọa độ không phải điểm Trái Đất thuần (tham chiếu globe dạng blank-node) · VÌ SAO MÀU THEO THẾ KỶ XÂY MÀ KHÔNG THEO CHIỀU CAO: chiều cao (P2048) chỉ có ở 4.086 / 9.837 mục (41,5%) — tô màu theo chiều cao sẽ để 58,5% số điểm rơi vào bậc “thiếu dữ liệu”; năm xây (P571) đọc được ở 6.577 / 9.837 mục (66,9%) nên bậc thế kỷ trung thực hơn. Chiều cao vẫn có đầy đủ làm cột số để lọc và tra cứu: đã quy đổi về mét bằng snapshot đơn vị riêng (125 mục ghi bằng feet được nhân 0,3048 — ví dụ ngọn La Coubre ghi “213” là 213 feet ≈ 64,9 m, KHÔNG phải 213 m) · 1.790 mục không có nhãn tiếng Anh nên nhãn hiển thị chính là mã QID; 22 mục không có quốc gia (P17) · Ngọn cao nhất theo chiều cao đã khai: Lighthouse of Alexandria (137 m, xây khoảng năm 280 TCN, nay không còn tồn tại); ngọn còn đứng cao nhất trong dữ liệu là Jeddah Light (131,4 m, Ả Rập Xê Út) · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 9.837 ngọn hải đăng Wikidata ngay trong trang</h2>
+  <div>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-tier">Theo thế kỷ xây dựng</button>
+    <button id="b-tall">Cao ≥ 50 m</button>
+    <button id="b-modern">Xây từ 1950</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên hải đăng, ví dụ Jeddah Light…">
+    <button id="b-lookup">Tra hải đăng</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu hải đăng…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { ctry: 1, tier: 2, height: 3, lat: 4, lon: 5, qid: 6 };
+const TIER_NAMES = ["chưa rõ năm xây", "trước 1800", "1800–1899", "1900–1949", "từ 1950"];
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("lighthouses_cols.bin.gz"), fetch("lighthouses_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("lighthouses");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("lighthouses", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("lighthouses", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("lighthouses", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> ngọn hải đăng từ Wikidata (CC0, snapshot 2026-12-18; từ ${fmt(meta.sparql_rows)} dòng SPARQL thô, ${fmt(meta.unique_qids)} QID duy nhất, loại ${fmt(meta.excluded_non_earth)} mục ngoài Trái Đất) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.country_counts.Sweden)}</b> ngọn ở Thụy Điển · <b>${fmt(Object.keys(meta.country_counts).length)}</b> quốc gia · chiều cao có ở <b>${fmt(meta.height_present)}</b> ngọn, năm xây đọc được ở <b>${fmt(meta.inception_present)}</b> ngọn. ` +
+    `Ngọn cao nhất theo chiều cao đã khai: <b>${s.name}</b> (${s.qid}, ${fmt(s.height_m)} m, ${s.country}, vĩ ${s.lat} / kinh ${s.lon} — xây khoảng năm 280 TCN, nay không còn; ngọn còn đứng cao nhất là Jeddah Light, 131,4 m). Bản đồ 3D phía trên vẽ toàn bộ ${fmt(meta.rendered)} ngọn tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia:", () => engine.group_by("lighthouses", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} quốc gia (P17). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Thụy Điển và Phần Lan rất cao vì bờ biển Baltic dày đặc các ngọn đèn biển nhỏ được Wikidata ghi nhận tỉ mỉ.)`;
+};
+document.getElementById("b-tier").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by thế kỷ xây dựng:", () => engine.group_by("lighthouses", C.tier, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [`bậc ${k} — ${TIER_NAMES[k] || k}`, r.counts[i]]).sort((a, b) => a[0].localeCompare(b[0]));
+  out.innerHTML = html + `\n${fmt(r.keys.length)} bậc theo năm khởi công (P571):\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Bậc “chưa rõ năm xây” gồm cả 7 mục mà Wikidata trả về mốc thời gian dạng blank-node không đọc được thành năm.)`;
+};
+document.getElementById("b-tall").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter chiều cao ≥ 50 m:", () =>
+    engine.filter_count_sum("lighthouses", C.height, "gt", 49.9999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} ngọn có chiều cao đã khai ≥ 50 m (chiều cao quy đổi về mét; ${fmt(meta.foot_converted)} mục vốn ghi bằng feet đã được nhân 0,3048 trước khi so).`;
+};
+document.getElementById("b-modern").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter xây từ 1950:", () =>
+    engine.filter_count_sum("lighthouses", C.tier, "gt", 3.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} ngọn có năm khởi công (P571) từ 1950 trở đi.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 9.837 ngọn hải đăng (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("lighthouses_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[3].toLowerCase() === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 9.837 ngọn của snapshot 2026-12-18.`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() hải đăng #${grow}:`, () => ({
+      ctry: engine.point("lighthouses", grow, C.ctry), tier: engine.point("lighthouses", grow, C.tier),
+      height: engine.point("lighthouses", grow, C.height),
+      lat: engine.point("lighthouses", grow, C.lat), lon: engine.point("lighthouses", grow, C.lon),
+      qid: engine.point("lighthouses", grow, C.qid),
+    }));
+    const hTxt = r.height === -9999 ? "chưa rõ chiều cao" : `cao ${r.height} m (đã quy đổi về mét)`;
+    const yTxt = sc[5] === null ? "chưa rõ năm xây" : (sc[5] < 0 ? `xây khoảng năm ${-sc[5]} TCN` : `xây năm ${sc[5]}`);
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `quốc gia ${meta.country_names[r.ctry] || r.ctry} · ${hTxt} · ${yTxt} (${TIER_NAMES[r.tier] || r.tier}) · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nXem trên Wikidata: <a href="https://www.wikidata.org/wiki/Q${r.qid}" target="_blank" rel="noopener" style="color:#8fb4ff">Q${r.qid} ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
