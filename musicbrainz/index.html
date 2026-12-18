@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × MusicBrainz — 20.000 nghệ sĩ có nhiều release group nhất (fullexport 2026-12-16) trên rulite WASM</title>
+<meta name="description" content="MusicBrainz: 20.000 nghệ sĩ có nhiều release group nhất của toàn bộ fullexport MusicBrainz 2026-12-16 (3.072.060 nghệ sĩ, 4.719.421 release group, dữ liệu lõi CC0) được rulite WASM query trực tiếp trong trang (group_by quốc gia / loại hình, lọc release group ≥ 100, lọc năm bắt đầu ≥ 2000, tra cứu theo tên kèm point() và link MusicBrainz); bản đồ 3D vẽ cả 20.000 nghệ sĩ theo cụm quốc gia do Rust + macroquad WASM vẽ.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the artist map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: MusicBrainz fullexport 2026-12-16 (mbdump.tar.bz2, 7.858.252.559 B) — chỉ dùng các bảng LÕI (CC0): artist · area · artist_type · release_group · artist_credit_name · l_area_area; KHÔNG dùng bảng dẫn xuất (tag/rating)<br>
+Quốc gia của nghệ sĩ = truy ngược area của nghệ sĩ qua quan hệ “part of” (l_area_area, link_type 356 — chính là nguồn dựng view area_containment, view này không nằm trong mbdump) tới area loại Country; không truy được thì lấy chính area trực tiếp, thiếu area thì “unknown” · panel và bản đồ chỉ phủ top 20.000 trong tổng số 3.072.060 nghệ sĩ<br>
+Bản đồ: cả 20.000 nghệ sĩ (mỗi nghệ sĩ = 1 điểm), cụm theo quốc gia (24 quốc gia lớn nhất + cụm “other”), chọn đều vòng tròn giữa các cụm, cỡ điểm theo log số release group · nghệ sĩ hạng 20.000 có 34 release group · số release group là thước đo sản lượng đã ghi nhận, KHÔNG phải độ nổi tiếng · hạng 1 theo thước đo này là Various Artists (299.721 release group — nghệ sĩ tổng hợp của các tuyển tập) · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 20.000 nghệ sĩ MusicBrainz ngay trong trang</h2>
+  <div>
+    <button id="b-country">Theo quốc gia (top 10)</button>
+    <button id="b-type">Theo loại hình (tất cả)</button>
+    <button id="b-rg">Release group ≥ 100</button>
+    <button id="b-year">Bắt đầu từ 2000</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên nghệ sĩ, ví dụ Beatles…">
+    <button id="b-lookup">Tra nghệ sĩ</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu MusicBrainz…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { country: 1, type: 2, rg: 3, year: 4 };
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("musicbrainz_cols.bin.gz"), fetch("musicbrainz_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("musicbrainz");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("musicbrainz", rowids);
+  for (let c = 0; c < 4; c++) {
+    engine.add_column("musicbrainz", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("musicbrainz", 0);
+  const loadMs = performance.now() - t0;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> nghệ sĩ MusicBrainz vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `top 20.000 của <b>${fmt(meta.total_artists)}</b> nghệ sĩ toàn fullexport, tổng <b>${fmt(meta.total_rg_top20000)}</b> release group trong top 20.000 (toàn dump có ${fmt(meta.total_release_groups)} release group) · ` +
+    `<b>${fmt(meta.rg_ge["100"])}</b> nghệ sĩ ≥ 100 release group · <b>${fmt(meta.year_ge_2000)}</b> nghệ sĩ bắt đầu từ năm 2000 · <b>${fmt(meta.countries.length)}</b> quốc gia · <b>${fmt(meta.types.length)}</b> loại hình. ` +
+    `Bản đồ 3D phía trên vẽ cả ${fmt(meta.rendered)} nghệ sĩ. Chọn một query:`;
+}
+
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia (top 10):", () => engine.group_by("musicbrainz", C.country, 0));
+  const nameOf = {};
+  meta.countries.forEach((d, i) => { nameOf[i + 1] = d; });
+  const pairs = Array.from(r.keys).map((k, i) => [nameOf[k] || ("quốc gia " + k), r.counts[i]]).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} quốc gia (gồm cả nhóm “unknown” — nghệ sĩ không có area hoặc area không truy lên được quốc gia).\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-type").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by loại hình:", () => engine.group_by("musicbrainz", C.type, 0));
+  const nameOf = {};
+  meta.types.forEach((c, i) => { nameOf[i + 1] = c; });
+  const pairs = Array.from(r.keys).map((k, i) => [nameOf[k] || ("loại " + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} loại hình.\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-rg").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter release group ≥ 100:", () =>
+    engine.filter_count_sum("musicbrainz", C.rg, "gt", 99.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} nghệ sĩ trong top 20.000 có từ 100 release group trở lên (số release group đếm theo artist_credit của fullexport 2026-12-16 — thước đo sản lượng đã ghi nhận, không phải độ nổi tiếng).`;
+};
+document.getElementById("b-year").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter năm bắt đầu ≥ 2000:", () =>
+    engine.filter_count_sum("musicbrainz", C.year, "gt", 1999.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} nghệ sĩ có năm bắt đầu (begin_date_year) từ 2000 trở đi; nghệ sĩ thiếu năm bắt đầu tính là 0 và không lọt bộ lọc này.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 20.000 nghệ sĩ đã vẽ (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("musicbrainz_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    if (sidecar[i][0].toLowerCase().includes(q)) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 20.000 nghệ sĩ có nhiều release group nhất (fullexport MusicBrainz 2026-12-16).`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() nghệ sĩ #${grow}:`, () => ({
+      country: engine.point("musicbrainz", grow, C.country), type: engine.point("musicbrainz", grow, C.type),
+      rg: engine.point("musicbrainz", grow, C.rg), year: engine.point("musicbrainz", grow, C.year),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `${meta.countries[r.country - 1] || sc[2] || ""} · ${meta.types[r.type - 1] || sc[3] || ""}` +
+      ` · ${fmt(r.rg)} release group · bắt đầu ${r.year || "không rõ"}` +
+      (sc[1] ? `\nMusicBrainz: <a href="https://musicbrainz.org/artist/${sc[1]}" target="_blank" rel="noopener" style="color:#8fb4ff">${sc[1]} ↗</a>` : "");
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
