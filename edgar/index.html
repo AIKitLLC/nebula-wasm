@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × SEC EDGAR — 20.000 hồ sơ nộp dày nhất quý 3/2026 (EDGAR full-index) trên rulite WASM</title>
+<meta name="description" content="SEC EDGAR: 20.000 hồ sơ đứng đầu quý 3/2026 theo số lần nộp của CIK (302.598 hồ sơ, 66.220 CIK, master.idx chính thức của SEC, public domain) được rulite WASM query trực tiếp trong trang (group_by loại biểu mẫu / tháng, lọc 10-K, lọc từ giữa quý, tra cứu theo tên công ty kèm point() và link EDGAR thật); bản đồ 3D vẽ cả 20.000 hồ sơ theo cụm loại biểu mẫu do Rust + macroquad WASM vẽ.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback { display: none; color: #dfe6ff; background: #05060f; font: 16px/1.5 system-ui, sans-serif; text-align: center; padding: 15vh 24px 0; }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel { position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px); color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif; background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px; }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button { background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif; }
+  #panel button:hover { background: #1f2c63; }
+  #panel input { background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif; }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the filing map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: SEC EDGAR full-index quý 3/2026 (master.idx chính thức tại sec.gov/Archives/edgar/full-index/2026/QTR3/master.idx) — CHỈ metadata của chỉ mục (CIK · tên công ty · loại biểu mẫu · ngày nộp · đường dẫn hồ sơ), KHÔNG có nội dung hồ sơ · dữ liệu của chính phủ liên bang Mỹ = public domain<br>
+Quy tắc chọn công bố: xếp MỌI hồ sơ của quý theo số hồ sơ mà CIK của chúng nộp trong quý (filer_count) giảm dần, hoà thì ngày nộp mới hơn trước, hoà nữa thì Filename tăng dần → lấy top 20.000 trong tổng số 302.598 hồ sơ của 66.220 CIK · KẾT QUẢ TRUNG THỰC của quy tắc này: top 20.000 chỉ gồm đúng 4 CIK nộp cực dày (JPMorgan Chase 6.552 hồ sơ · hai tổ chức phát hành nợ cấu trúc 6.246 và 4.976 · một CIK nữa 4.856, lọt 2.226 hồ sơ mới nhất) và 86,8% là biểu mẫu 424B2 (bản cáo bạch phát hành nợ) — filer_count là số đếm HOẠT ĐỘNG NỘP HỒ SƠ, KHÔNG phải quy mô hay tầm quan trọng của công ty · biểu mẫu 10-K có 0 hồ sơ trong top 20.000 này · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 20.000 hồ sơ EDGAR ngay trong trang</h2>
+  <div>
+    <button id="b-form">Theo loại biểu mẫu (tất cả)</button>
+    <button id="b-month">Theo tháng nộp</button>
+    <button id="b-10k">Lọc 10-K</button>
+    <button id="b-mid">Từ giữa quý (≥ 15/08/2026)</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên công ty, ví dụ JPMORGAN…">
+    <button id="b-lookup">Tra hồ sơ</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu EDGAR…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try { var c = document.createElement('canvas'); ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl'))); } catch (e) { ok = false; }
+    if (!ok) { document.getElementById('glcanvas').style.display = 'none'; document.getElementById('fallback').style.display = 'block'; window.__nebulaNoWebGL = true; }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+const C = { form: 1, cik: 2, filed: 3, filer: 4 };
+function timed(label, fn) { const t0 = performance.now(); const r = fn(); const ms = performance.now() - t0; return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` }; }
+async function gunzip(url) { const blob = await (await fetch(url)).blob(); const stream = blob.stream().pipeThrough(new DecompressionStream("gzip")); return new Response(stream).arrayBuffer(); }
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("edgar_cols.bin.gz"), fetch("edgar_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf); N = Number(dv.getBigUint64(0, true));
+  engine = new Engine(); engine.create_table("edgar");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N); for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("edgar", rowids);
+  for (let c = 0; c < 4; c++) engine.add_column("edgar", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  engine.build_pk_index("edgar", 0);
+  const loadMs = performance.now() - t0;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> hồ sơ EDGAR vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `top 20.000 của <b>${fmt(meta.total_filings)}</b> hồ sơ quý 3/2026 (${fmt(meta.distinct_ciks)} CIK, ${fmt(meta.distinct_forms_all)} loại biểu mẫu toàn quý) · ` +
+    `chỉ gồm <b>4 CIK</b> nộp dày nhất và <b>${fmt(meta.form_counts["424B2"])}</b> hồ sơ 424B2 · hạng 20.000 có filer_count <b>${fmt(meta.min_filer_count)}</b> · ` +
+    `<b>${fmt(meta.filed_ge_mid)}</b> hồ sơ nộp từ 15/08/2026 · biểu mẫu 10-K: <b>0</b> trong top này. Bản đồ 3D phía trên vẽ cả ${fmt(meta.rendered)} hồ sơ. Chọn một query:`;
+}
+document.getElementById("b-form").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by loại biểu mẫu:", () => engine.group_by("edgar", C.form, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.forms[k - 1] || ("biểu mẫu " + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} loại biểu mẫu trong top 20.000 (toàn quý có ${fmt(meta.distinct_forms_all)} loại).\n` + pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-month").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("đếm theo tháng (suy từ filed_day qua point()):", () => {
+    const mc = {}; for (let i = 0; i < N; i++) { const m = new Date(engine.point("edgar", i, C.filed) * 86400000).getUTCMonth() + 1; mc[m] = (mc[m] || 0) + 1; } return mc;
+  });
+  out.innerHTML = html + `\n` + Object.keys(r).sort().map((m) => `Tháng ${m}/2026: ${fmt(r[m])}`).join("\n");
+};
+document.getElementById("b-10k").onclick = () => {
+  if (!engine) return;
+  const id = meta.forms.indexOf("10-K") + 1;
+  const { r, html } = timed("filter biểu mẫu == 10-K:", () => id > 0 ? engine.filter_count_sum("edgar", C.form, "eq", id, 0)[0] : 0);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} hồ sơ trong top 20.000 là 10-K. Đúng như dữ kiện nguồn: top theo filer_count bị chiếm bởi các CIK phát hành nợ nộp hàng nghìn 424B2/FWP mỗi quý, nên 10-K (mỗi công ty nộp 1 quý/lần) không lọt top này — đây là hệ quả của quy tắc chọn, không phải EDGAR thiếu 10-K.`;
+};
+document.getElementById("b-mid").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter ngày nộp ≥ 15/08/2026 (giữa quý):", () => engine.filter_count_sum("edgar", C.filed, "gt", meta.quarter_mid_day - 0.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} hồ sơ trong top 20.000 được nộp từ giữa quý (15/08/2026) trở đi.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) { out.textContent = "Đang tải danh sách 20.000 hồ sơ đã vẽ (chỉ lần đầu)…"; sidecar = JSON.parse(new TextDecoder().decode(await gunzip("edgar_sidecar.json.gz"))); }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) if (sidecar[i][0].toLowerCase().includes(q)) hits.push(i);
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 20.000 hồ sơ đứng đầu theo filer_count của quý 3/2026 (chỉ có 4 CIK lọt top này — xem ghi chú trung thực phía trên).`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i]; const grow = sc[4];
+    const { r, html } = timed(`point() hồ sơ #${grow}:`, () => ({ form: engine.point("edgar", grow, C.form), cik: engine.point("edgar", grow, C.cik), filed: engine.point("edgar", grow, C.filed), filer: engine.point("edgar", grow, C.filer) }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\nCIK ${fmt(r.cik)} · biểu mẫu ${meta.forms[r.form - 1] || sc[1]} · nộp ${sc[2]} · CIK này nộp ${fmt(r.filer)} hồ sơ trong quý` +
+      `\nEDGAR: <a href="${sc[3]}" target="_blank" rel="noopener" style="color:#8fb4ff">mở hồ sơ trên sec.gov ↗</a>`;
+    out.appendChild(div);
+  }
+};
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>

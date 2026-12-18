@@ -1715,6 +1715,45 @@ fn musicbrainz_self_test() {
     println!("MUSICBRAINZ TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+
+// ---- SEC EDGAR: native self-test over the shipped edgar.bin ----
+// Contract of ../edgar/gen_edgar.py: exactly 20,000 points = the
+// top-20,000 filings of EDGAR 2026 QTR3 by filer activity (filer_count
+// desc, filed_day desc, Filename asc), in form clusters (24 largest
+// form types + "other") on a Fibonacci sphere of cluster centres
+// (radius 8.2, gaussian scatter, radial clamp 11.9); sizes =
+// min(0.18, 0.05 + 0.015*log10(filer_count)) so they lie in
+// [0.05, 0.18]; alpha 0.55; colours exactly one of the 20 cluster
+// palette colours or the "other" grey.
+#[cfg(not(target_arch = "wasm32"))]
+fn edgar_self_test() {
+    let path = std::env::var("NEBULA_EDGAR_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("edgar.bin readable");
+    let pts = parse_points_bin(&bytes).expect("edgar.bin parses");
+    assert_eq!(pts.len(), 20_000, "edgar point count");
+    let cols: [(f32, f32, f32); 21] = [
+        (0.72, 0.84, 1.00), (1.00, 0.42, 0.72), (0.60, 0.48, 0.95), (0.55, 0.95, 0.65),
+        (1.00, 0.75, 0.35), (0.35, 0.85, 0.95), (0.95, 0.55, 0.40), (0.80, 0.95, 0.45),
+        (0.45, 0.65, 1.00), (1.00, 0.55, 0.85), (0.50, 0.90, 0.80), (0.90, 0.80, 0.55),
+        (0.65, 0.55, 1.00), (0.40, 1.00, 0.75), (1.00, 0.65, 0.45), (0.55, 0.75, 1.00),
+        (0.95, 0.85, 0.40), (0.75, 0.95, 0.55), (0.85, 0.60, 0.90), (0.60, 0.90, 1.00),
+        (0.62, 0.62, 0.68),
+    ];
+    let mut max_r = 0.0f32;
+    for p in &pts {
+        let r = p.center.length();
+        assert!(r > 0.0 && r <= 12.0, "edgar radius {r}");
+        assert!((0.049..=0.181).contains(&p.size), "edgar size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "edgar alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "edgar colour not a cluster palette colour"
+        );
+        max_r = max_r.max(r);
+    }
+    println!("EDGAR TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- Flight Routes: native self-test over the shipped routes.bin ----
 // Contract of ../routes/gen_routes.py: exactly 20,000 points sampled
 // ALONG great-circle arcs between unique airport pairs of the
@@ -2808,6 +2847,9 @@ async fn main() {
         if std::env::var("NEBULA_MUSICBRAINZ_FILE").is_ok() {
             musicbrainz_self_test();
         }
+        if std::env::var("NEBULA_EDGAR_FILE").is_ok() {
+            edgar_self_test();
+        }
         if std::env::var("NEBULA_ROUTES_FILE").is_ok() {
             routes_self_test();
         }
@@ -2938,6 +2980,7 @@ async fn main() {
     let mut satellites_mode = false;
     let mut openalex_mode = false;
     let mut musicbrainz_mode = false;
+    let mut edgar_mode = false;
     let mut routes_mode = false;
     let mut quake_mode = false;
     let (points, data_mode) = if live_movies {
@@ -3164,12 +3207,21 @@ async fn main() {
                 }
                 None => (generate_points(), false),
             },
+            Err(_) => match macroquad::file::load_file("edgar.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    edgar_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
             Err(_) => match macroquad::file::load_file("points.bin").await {
                 Ok(bytes) => match parse_points_bin(&bytes) {
                     Some(pts) => (pts, true),
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -3375,6 +3427,10 @@ async fn main() {
     }
     // MusicBrainz: same country-cluster span — same home.
     if musicbrainz_mode {
+        t_dist = 26.0;
+    }
+    // SEC EDGAR: same form-cluster span — same home.
+    if edgar_mode {
         t_dist = 26.0;
     }
     // Earthquakes: true-position globe of radius 7.5 — wide home so
@@ -3951,6 +4007,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if edgar_mode {
+                    "NEBULA x SEC EDGAR"
                 } else if musicbrainz_mode {
                     "NEBULA x MusicBrainz"
                 } else if openalex_mode {
