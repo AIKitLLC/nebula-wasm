@@ -1638,6 +1638,45 @@ fn satellites_self_test() {
     println!("SATELLITES TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- OpenAlex: native self-test over the shipped openalex.bin ----
+// Contract of ../openalex/gen_openalex.py: exactly 20,000 points =
+// the top-20,000 most-cited works of the OpenAlex snapshot (quarterly
+// parquet release 2026-10-14; pass 1 kept cited_by_count >= 2,500 over
+// all 464,765,485 works, pass 2 fetched metadata for the top 20,000),
+// in 25 field clusters (top 24 fields + "other") on a Fibonacci
+// sphere of cluster centres (radius 8.2, gaussian scatter, radial
+// clamp 11.9); sizes = min(0.18, 0.05 + 0.015*log10(citations)) so
+// they lie in [0.05, 0.18]; alpha 0.55; colours exactly one of the
+// 20 cluster palette colours or the "other" grey.
+#[cfg(not(target_arch = "wasm32"))]
+fn openalex_self_test() {
+    let path = std::env::var("NEBULA_OPENALEX_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("openalex.bin readable");
+    let pts = parse_points_bin(&bytes).expect("openalex.bin parses");
+    assert_eq!(pts.len(), 20_000, "openalex point count");
+    let cols: [(f32, f32, f32); 21] = [
+        (0.72, 0.84, 1.00), (1.00, 0.42, 0.72), (0.60, 0.48, 0.95), (0.55, 0.95, 0.65),
+        (1.00, 0.75, 0.35), (0.35, 0.85, 0.95), (0.95, 0.55, 0.40), (0.80, 0.95, 0.45),
+        (0.45, 0.65, 1.00), (1.00, 0.55, 0.85), (0.50, 0.90, 0.80), (0.90, 0.80, 0.55),
+        (0.65, 0.55, 1.00), (0.40, 1.00, 0.75), (1.00, 0.65, 0.45), (0.55, 0.75, 1.00),
+        (0.95, 0.85, 0.40), (0.75, 0.95, 0.55), (0.85, 0.60, 0.90), (0.60, 0.90, 1.00),
+        (0.62, 0.62, 0.68),
+    ];
+    let mut max_r = 0.0f32;
+    for p in &pts {
+        let r = p.center.length();
+        assert!(r > 0.0 && r <= 12.0, "openalex radius {r}");
+        assert!((0.049..=0.181).contains(&p.size), "openalex size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "openalex alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "openalex colour not a cluster palette colour"
+        );
+        max_r = max_r.max(r);
+    }
+    println!("OPENALEX TEST PASS total={} max_r={max_r:.3} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- Flight Routes: native self-test over the shipped routes.bin ----
 // Contract of ../routes/gen_routes.py: exactly 20,000 points sampled
 // ALONG great-circle arcs between unique airport pairs of the
@@ -2725,6 +2764,9 @@ async fn main() {
         if std::env::var("NEBULA_SATELLITES_FILE").is_ok() {
             satellites_self_test();
         }
+        if std::env::var("NEBULA_OPENALEX_FILE").is_ok() {
+            openalex_self_test();
+        }
         if std::env::var("NEBULA_ROUTES_FILE").is_ok() {
             routes_self_test();
         }
@@ -2853,6 +2895,7 @@ async fn main() {
     let mut unesco_mode = false;
     let mut meteorites_mode = false;
     let mut satellites_mode = false;
+    let mut openalex_mode = false;
     let mut routes_mode = false;
     let mut quake_mode = false;
     let (points, data_mode) = if live_movies {
@@ -3063,12 +3106,21 @@ async fn main() {
                 }
                 None => (generate_points(), false),
             },
+            Err(_) => match macroquad::file::load_file("openalex.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    openalex_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
             Err(_) => match macroquad::file::load_file("points.bin").await {
                 Ok(bytes) => match parse_points_bin(&bytes) {
                     Some(pts) => (pts, true),
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -3264,6 +3316,10 @@ async fn main() {
     }
     // Crossref: same publisher-cluster field span — same home.
     if crossref_mode {
+        t_dist = 26.0;
+    }
+    // OpenAlex: same field-cluster span — same home.
+    if openalex_mode {
         t_dist = 26.0;
     }
     // Earthquakes: true-position globe of radius 7.5 — wide home so
@@ -3840,6 +3896,8 @@ async fn main() {
             draw_text(
                 if live_movies {
                     "NEBULA x Movies LIVE"
+                } else if openalex_mode {
+                    "NEBULA x OpenAlex"
                 } else if satellites_mode {
                     "NEBULA x Satellites"
                 } else if unesco_mode {
