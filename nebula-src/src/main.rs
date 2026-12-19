@@ -1896,6 +1896,37 @@ fn rivers_self_test() {
     println!("RIVERS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Waterfalls: native self-test over the shipped waterfalls.bin ----
+// Contract of ../waterfalls/gen_waterfalls.py: exactly 14,277 points
+// (ALL deduped Earth-globe Wikidata waterfalls with P625, snapshot
+// 2026-12-19; sort QID numeric asc) at TRUE lon/lat directions on
+// the R=7.5 sphere; sizes 0.06 + height_tier*0.012 in {0.06, 0.072,
+// 0.084, 0.096, 0.108, 0.12}; alpha 0.55; colours exactly one of the
+// 6 height-tier colours (tier 0 = height unknown, grey).
+#[cfg(not(target_arch = "wasm32"))]
+fn waterfalls_self_test() {
+    let path = std::env::var("NEBULA_WATERFALLS_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("waterfalls.bin readable");
+    let pts = parse_points_bin(&bytes).expect("waterfalls.bin parses");
+    assert_eq!(pts.len(), 14_277, "waterfalls point count");
+    let cols: [(f32, f32, f32); 6] = [
+        (0.62, 0.62, 0.68), (0.55, 0.70, 0.85), (0.35, 0.80, 0.45), (0.95, 0.85, 0.35),
+        (1.00, 0.60, 0.30), (1.00, 0.95, 1.00),
+    ];
+    let sizes: [f32; 6] = [0.06, 0.072, 0.084, 0.096, 0.108, 0.12];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "waterfalls radius {r}");
+        assert!(sizes.iter().any(|sz| (p.size - sz).abs() < 1e-6), "waterfalls size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "waterfalls alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "waterfalls colour not a height-tier palette colour"
+        );
+    }
+    println!("WATERFALLS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- Smithsonian: native self-test over the shipped smithsonian.bin ----
 // Contract of ../smithsonian/gen_smithsonian.mjs: exactly 20,000
 // points area-weighted surface-sampled (deterministic seed) from the
@@ -3216,6 +3247,9 @@ async fn main() {
         if std::env::var("NEBULA_BRIDGES_FILE").is_ok() {
             bridges_self_test();
         }
+        if std::env::var("NEBULA_WATERFALLS_FILE").is_ok() {
+            waterfalls_self_test();
+        }
         if std::env::var("NEBULA_RIVERS_FILE").is_ok() {
             rivers_self_test();
         }
@@ -3374,6 +3408,7 @@ async fn main() {
     let mut stadiums_mode = false;
     let mut bridges_mode = false;
     let mut smithsonian_mode = false;
+    let mut waterfalls_mode = false;
     let mut rivers_mode = false;
     let mut lakes_mode = false;
     let mut islands_mode = false;
@@ -3400,7 +3435,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("smithsonian.bin").await {
+        match macroquad::file::load_file("waterfalls.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    waterfalls_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("smithsonian.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     smithsonian_mode = true;
@@ -3721,6 +3764,7 @@ async fn main() {
             },
             },
             },
+            },
         }
     };
     let mut total_points = points.len();
@@ -3950,6 +3994,10 @@ async fn main() {
     }
     // Rivers: true-position globe of radius 7.5 — same wide home.
     if rivers_mode {
+        t_dist = 26.0;
+    }
+    // Waterfalls: true-position globe of radius 7.5 — same wide home.
+    if waterfalls_mode {
         t_dist = 26.0;
     }
     // Lakes: true-position globe of radius 7.5 — same wide home.
@@ -4516,6 +4564,8 @@ async fn main() {
                     "NEBULA x OpenAlex"
                 } else if satellites_mode {
                     "NEBULA x Satellites"
+                } else if waterfalls_mode {
+                    "NEBULA x Waterfalls"
                 } else if smithsonian_mode {
                     "NEBULA x Smithsonian"
                 } else if rivers_mode {

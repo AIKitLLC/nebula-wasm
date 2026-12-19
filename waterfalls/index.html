@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Waterfalls — 14.277 thác nước Wikidata trên rulite WASM</title>
+<meta name="description" content="Wikidata (CC0, snapshot 2026-12-19): toàn bộ 14.277 thác nước (P31/P279* của Q34038) có tọa độ (P625) được rulite WASM query trực tiếp trong trang (group_by quốc gia / bậc chiều cao, lọc ≥ 100 m và ≥ 300 m, tra tên kèm point() và link Wikidata theo QID); bản đồ 3D vẽ cả 14.277 thác tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, màu theo bậc chiều cao đã quy đổi về mét — chiều cao chỉ có ở 1.065 thác (7,5%), phần còn lại mang bậc riêng 'chưa rõ chiều cao'.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback { display: none; color: #dfe6ff; background: #05060f; font: 16px/1.5 system-ui, sans-serif; text-align: center; padding: 15vh 24px 0; }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel { position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px); color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif; background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px; }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button { background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif; }
+  #panel button:hover { background: #1f2c63; }
+  #panel input { background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif; }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the Waterfalls map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Wikidata (CC0 — dữ liệu cộng đồng, không có bảo chứng chính thức), truy vấn SPARQL các mục là thác nước (P31/P279* của Q34038) có tọa độ (P625), chụp 2026-12-19: 14.603 dòng thô / 14.277 QID duy nhất<br>
+Bản đồ: TẤT CẢ 14.277 thác đủ điều kiện vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo BẬC CHIỀU CAO (P2048, đã quy đổi về mét): chưa rõ chiều cao = xám · dưới 10 m = xanh dương nhạt · 10–49 m = xanh lục · 50–99 m = vàng · 100–299 m = cam · từ 300 m = trắng; cỡ điểm = 0,06 + bậc × 0,012 · Quy tắc chọn (tất định, ghi rõ): mỗi QID lấy dòng ĐẦU TIÊN trả về, loại 0 mục tọa độ ngoài Trái Đất, sắp xếp theo số QID tăng dần, vẽ tất cả · GIỚI HẠN TRUNG THỰC: chiều cao (P2048) chỉ có ở 1.065 / 14.277 thác (7,5%) — 13.212 thác còn lại KHÔNG có chiều cao đã khai trên Wikidata nên mang bậc xám “chưa rõ”, đây là bản đồ mọi thác đã biết vị trí, KHÔNG phải xếp hạng theo chiều cao · Chiều cao đã quy đổi về mét bằng snapshot đơn vị riêng (psv:P2048): trong 1.065 số đã khai, 1.020 số vốn là mét, 45 số vốn là feet được nhân 0,3048; mọi số đều khớp đúng một đơn vị (0 không khớp, 0 mơ hồ) · Trung vị chiều cao đã biết 20 m, cao nhất đã khai: Tugela Falls (Q223649, Nam Phi, 983 m) · 1.571 mục không có nhãn tiếng Anh nên nhãn hiển thị chính là mã QID; 78 mục không có quốc gia (P17) · Na Uy dẫn đầu số thác (3.362) vì dữ liệu thác Na Uy được Wikidata nhập hàng loạt — số mục Wikidata, không phải xếp hạng thật · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 14.277 thác nước Wikidata ngay trong trang</h2>
+  <div>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-tier">Theo bậc chiều cao</button>
+    <button id="b-100">Cao ≥ 100 m</button>
+    <button id="b-300">Cao ≥ 300 m</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên thác, ví dụ Tugela Falls…">
+    <button id="b-lookup">Tra thác</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu thác nước…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+const C = { ctry: 1, tier: 2, height: 3, lat: 4, lon: 5, qid: 6 };
+const TIER_NAMES = ["chưa rõ chiều cao", "dưới 10 m", "10–49 m", "50–99 m", "100–299 m", "từ 300 m"];
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("waterfalls_cols.bin.gz"), fetch("waterfalls_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("waterfalls");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("waterfalls", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("waterfalls", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("waterfalls", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> thác nước từ Wikidata (CC0, snapshot 2026-12-19; từ ${fmt(meta.sparql_rows)} dòng SPARQL thô, ${fmt(meta.unique_qids)} QID duy nhất, loại ${fmt(meta.excluded_non_earth)} mục ngoài Trái Đất) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.country_counts.Norway)}</b> thác ở Na Uy · <b>${fmt(Object.keys(meta.country_counts).length)}</b> quốc gia · chiều cao đã biết ở <b>${fmt(meta.height_present)}</b> thác (${(100 * meta.height_present / N).toFixed(1).replace(".", ",")}%), trong đó <b>${fmt(meta.ge_100)}</b> thác ≥ 100 m và <b>${fmt(meta.ge_300)}</b> thác ≥ 300 m. ` +
+    `Thác cao nhất đã khai: <b>${s.name}</b> (${s.qid}, ${s.height_m} m, ${s.country}, vĩ ${s.lat} / kinh ${s.lon}). Bản đồ 3D phía trên vẽ toàn bộ ${fmt(meta.rendered)} thác tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia:", () => engine.group_by("waterfalls", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} quốc gia (P17). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Na Uy và Canada cao vì dữ liệu thác ở đó được Wikidata nhập hàng loạt — số mục Wikidata, không phải số thác thật của thế giới.)`;
+};
+document.getElementById("b-tier").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by bậc chiều cao:", () => engine.group_by("waterfalls", C.tier, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [`bậc ${k} — ${TIER_NAMES[k] || k}`, r.counts[i]]).sort((a, b) => a[0].localeCompare(b[0]));
+  out.innerHTML = html + `\n${fmt(r.keys.length)} bậc chiều cao (P2048, đã quy đổi về mét):\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Bậc 0 áp đảo vì chiều cao chỉ được khai ở ${(100 * meta.height_present / N).toFixed(1).replace(".", ",")}% số thác — bậc xám là “chưa biết”, không phải “thấp”.)`;
+};
+document.getElementById("b-100").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter chiều cao ≥ 100 m:", () =>
+    engine.filter_count_sum("waterfalls", C.height, "gt", 99.9999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} thác có chiều cao đã khai ≥ 100 m (đã quy đổi về mét; ${fmt(meta.foot_converted)} số trong ${fmt(meta.height_present)} số đã khai vốn ghi bằng feet đã được nhân 0,3048 trước khi so; ${fmt(N - meta.height_present)} thác chưa rõ chiều cao không được tính).`;
+};
+document.getElementById("b-300").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter chiều cao ≥ 300 m:", () =>
+    engine.filter_count_sum("waterfalls", C.height, "gt", 299.9999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} thác có chiều cao đã khai ≥ 300 m.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 14.277 thác nước (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("waterfalls_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[3].toLowerCase() === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 14.277 thác của snapshot 2026-12-19 (thác cần có tọa độ P625 trên Wikidata).`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() thác #${grow}:`, () => ({
+      ctry: engine.point("waterfalls", grow, C.ctry), tier: engine.point("waterfalls", grow, C.tier),
+      height: engine.point("waterfalls", grow, C.height),
+      lat: engine.point("waterfalls", grow, C.lat), lon: engine.point("waterfalls", grow, C.lon),
+      qid: engine.point("waterfalls", grow, C.qid),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `quốc gia ${meta.country_names[r.ctry] || r.ctry} · ${r.height === -9999 ? "chưa rõ chiều cao" : "cao " + r.height + " m (đã quy đổi về mét)"} (${TIER_NAMES[r.tier] || r.tier}) · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nXem trên Wikidata: <a href="https://www.wikidata.org/wiki/Q${r.qid}" target="_blank" rel="noopener" style="color:#8fb4ff">Q${r.qid} ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
