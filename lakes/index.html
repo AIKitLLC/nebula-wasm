@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Lakes — 20.000 hồ lớn nhất đã khai trên Wikidata trên rulite WASM</title>
+<meta name="description" content="Wikidata (CC0, snapshot 2026-12-18): top 20.000 hồ theo diện tích đã khai (P2046, đã quy về km²) trong số 73.989 hồ có CẢ tọa độ và diện tích với đơn vị diện tích hợp lệ được rulite WASM query trực tiếp trong trang (group_by quốc gia / bậc diện tích, lọc ≥ 100.000 km², tra tên + point() + link Wikidata); bản đồ 3D vẽ cả 20.000 hồ tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, màu theo bậc diện tích.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback { display: none; color: #dfe6ff; background: #05060f; font: 16px/1.5 system-ui, sans-serif; text-align: center; padding: 15vh 24px 0; }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel { position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px); color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif; background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px; }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button { background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif; }
+  #panel button:hover { background: #1f2c63; }
+  #panel input { background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif; }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the Lakes map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Wikidata (CC0 — dữ liệu cộng đồng, không có bảo chứng chính thức), truy vấn SPARQL các mục là hồ (P31/P279* của Q23397) có CẢ tọa độ (P625) và diện tích (P2046), chụp 2026-12-18: 79.342 dòng thô / 73.998 QID duy nhất<br>
+Bản đồ: top 20.000 hồ theo diện tích đã khai vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo BẬC DIỆN TÍCH (đã quy về km²): dưới 1 km² = xanh dương nhạt · 1–9 km² = xanh lục · 10–99 km² = vàng · 100–999 km² = cam · 1.000–9.999 km² = đỏ · 10.000–99.999 km² = tím · từ 100.000 km² = trắng; cỡ điểm = 0,06 + bậc × 0,012 · Quy tắc chọn (tất định, ghi rõ): mỗi QID lấy dòng ĐẦU TIÊN trả về, loại 0 mục tọa độ ngoài Trái Đất và 9 mục có đơn vị P2046 KHÔNG phải đơn vị diện tích (4 mét, 2 kilômét — đơn vị chiều dài — và 3 không đơn vị “1”), còn 73.989 mục đủ điều kiện, sắp xếp theo diện tích (đã quy đổi) GIẢM dần, hoà thì số QID tăng dần, lấy TOP 20.000 (mức cắt 0,55 km² — Petrojärvi, Q31894577) · ĐƠN VỊ: số P2046 mà Wikidata trả về KHÔNG chuẩn hoá đơn vị — ví dụ Big Trout Lake khai thô 645.578.374 là mét vuông (≈645 km²), nếu sắp xếp theo số thô thì sai hẳn; trong 73.989 mục đủ điều kiện, 58.044 mục khai bằng km², nhưng 15.945 mục khai bằng đơn vị khác và đã được quy về km² tại đây: 13.370 hecta (×0,01) · 1.357 acre (×0,00404686) · 1.198 mét vuông (×0,000001) · 9 dặm vuông (×2,58999) · 4 are (×0,0001) · 2 dunam (×0,001) · 2 stremma (×0,001) · 1 metric dunam (×0,001) · 1 rai (×0,0016) · 1 pyeong (×0,000003305785); mọi mục đủ điều kiện khớp đúng MỘT đơn vị của statement (0 không khớp, 0 mơ hồ) · Bậc diện tích chốt theo phân bố thật đo được (trung vị của top 20.000 là 1,727 km²): các mốc lũy thừa 10 cho phân bố 6.029 · 10.162 · 2.707 · 867 · 206 · 24 · 5 · GIỚI HẠN TRUNG THỰC: chỉ hồ CÓ khai diện tích trên Wikidata mới có mặt — hồ không có P2046 thì vắng hoàn toàn, và top 20.000 là top theo diện tích ĐÃ BIẾT, không phải 20.000 hồ lớn nhất thật của Trái Đất · Diện tích là số ĐÃ KHAI, có thể lỗi thời hoặc khác nguồn khác · Hàng đầu theo số đã khai là Taxtakörpü SA (Q16417502, 8.710.000 km²) — con số này LỚN HƠN CẢ AUSTRALIA và gần như chắc chắn là lỗi dữ liệu trên Wikidata (hồ chứa Taxtakörpü ở Azerbaijan thực tế chỉ khoảng vài chục km²); trang giữ nguyên số đã khai theo đúng luật và ghi rõ tại đây · Hồ tự nhiên hiện tồn lớn nhất trong dữ liệu là Biển Caspian (Q5484, 386.400 km², hàng 2); hàng 1 là Lake Agassiz (Q390804, 440.000 km²) — hồ TIỀN SỬ đã biến mất · 7.614 mục không có nhãn tiếng Anh nên nhãn hiển thị chính là mã QID; 23 mục không có quốc gia (P17) · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 20.000 hồ Wikidata ngay trong trang</h2>
+  <div>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-tier">Theo bậc diện tích</button>
+    <button id="b-ge100k">Diện tích ≥ 100.000 km²</button>
+    <button id="b-ge10k">Diện tích ≥ 10.000 km²</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên hồ, ví dụ Caspian Sea…">
+    <button id="b-lookup">Tra hồ</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu hồ…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+const C = { ctry: 1, tier: 2, area: 3, lat: 4, lon: 5, qid: 6 };
+const TIER_NAMES = ["dưới 1 km²", "1–9 km²", "10–99 km²", "100–999 km²", "1.000–9.999 km²", "10.000–99.999 km²", "từ 100.000 km²"];
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("lakes_cols.bin.gz"), fetch("lakes_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("lakes");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("lakes", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("lakes", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("lakes", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> hồ lớn nhất theo diện tích đã khai từ Wikidata (CC0, snapshot 2026-12-18; từ ${fmt(meta.sparql_rows)} dòng SPARQL thô, ${fmt(meta.unique_qids)} QID duy nhất, ${fmt(meta.eligible)} mục đủ điều kiện sau khi loại ${fmt(meta.excluded_non_area_unit)} mục có đơn vị không phải diện tích; ${fmt(meta.converted_all_eligible)} mục trong số đủ điều kiện đã quy đổi đơn vị về km²) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.country_counts["Sweden"])}</b> hồ thuộc Thụy Điển · <b>${fmt(Object.keys(meta.country_counts).length)}</b> quốc gia · <b>${fmt(meta.ge_100000)}</b> hồ ≥ 100.000 km², <b>${fmt(meta.ge_10000)}</b> hồ ≥ 10.000 km². ` +
+    `Hồ khai diện tích lớn nhất theo số đã khai: <b>${s.name}</b> (${s.qid}, ${fmt(s.area_km2)} km², ${s.country}, vĩ ${s.lat} / kinh ${s.lon}) — con số này gần như chắc chắn là lỗi dữ liệu Wikidata (lớn hơn cả Australia), giữ nguyên như khai và ghi rõ ở panel nguồn; hồ tự nhiên hiện tồn lớn nhất trong dữ liệu là Biển Caspian 386.400 km². Bản đồ 3D phía trên vẽ toàn bộ ${fmt(meta.rendered)} hồ tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia:", () => engine.group_by("lakes", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} quốc gia (P17). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Thụy Điển và Na Uy đứng đầu vì hai nước có hàng nghìn hồ nhỏ được Wikidata ghi nhận kèm diện tích — số mục Wikidata, không phải xếp hạng tầm quan trọng.)`;
+};
+document.getElementById("b-tier").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by bậc diện tích:", () => engine.group_by("lakes", C.tier, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [`bậc ${k} — ${TIER_NAMES[k] || k}`, r.counts[i]]).sort((a, b) => a[0].localeCompare(b[0]));
+  out.innerHTML = html + `\n${fmt(r.keys.length)} bậc diện tích (P2046, đã quy về km²):\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Bậc chốt theo lũy thừa 10 vì phân bố rất lệch: trung vị diện tích của top 20.000 là 1,727 km²; 15.945 mục trong số đủ điều kiện khai bằng hecta/acre/m²/dặm²/are/dunam/stremma/rai/pyeong đã quy về km² trước khi xếp bậc.)`;
+};
+document.getElementById("b-ge100k").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter diện tích ≥ 100.000 km²:", () =>
+    engine.filter_count_sum("lakes", C.area, "gt", 99999.9999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} hồ có diện tích đã khai (đã quy về km²) ≥ 100.000 km² — đứng đầu theo số đã khai là Taxtakörpü SA 8.710.000 km² (gần như chắc chắn là lỗi dữ liệu Wikidata, xem panel nguồn); hồ tự nhiên hiện tồn lớn nhất là Biển Caspian 386.400 km².`;
+};
+document.getElementById("b-ge10k").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter diện tích ≥ 10.000 km²:", () =>
+    engine.filter_count_sum("lakes", C.area, "gt", 9999.9999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} hồ có diện tích đã khai (đã quy về km²) ≥ 10.000 km².`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 20.000 hồ (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("lakes_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[3].toLowerCase() === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong top 20.000 hồ của snapshot 2026-12-18 (hồ cần có CẢ tọa độ và diện tích đã khai trên Wikidata với đơn vị diện tích hợp lệ, và nằm trong top 20.000 theo diện tích).`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() hồ #${grow}:`, () => ({
+      ctry: engine.point("lakes", grow, C.ctry), tier: engine.point("lakes", grow, C.tier),
+      area: engine.point("lakes", grow, C.area),
+      lat: engine.point("lakes", grow, C.lat), lon: engine.point("lakes", grow, C.lon),
+      qid: engine.point("lakes", grow, C.qid),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `quốc gia ${meta.country_names[r.ctry] || r.ctry} · diện tích ${fmt(r.area)} km² (số đã khai, đã quy về km², ${TIER_NAMES[r.tier] || r.tier}) · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nXem trên Wikidata: <a href="https://www.wikidata.org/wiki/Q${r.qid}" target="_blank" rel="noopener" style="color:#8fb4ff">Q${r.qid} ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>

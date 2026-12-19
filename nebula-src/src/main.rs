@@ -1729,6 +1729,39 @@ fn islands_self_test() {
     println!("ISLANDS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Lakes: native self-test over the shipped lakes.bin ----
+// Contract of ../lakes/gen_lakes.py: exactly 20,000 points (the
+// top 20,000 by declared area, normalised to km2, of the 73,989
+// deduped Earth-globe Wikidata lakes with both P625 and a P2046
+// statement in a genuine area unit, snapshot 2026-12-18; sort
+// area desc, tie-break QID numeric asc) at TRUE lon/lat
+// directions on the R=7.5 sphere; sizes 0.06 + area_tier*0.012
+// in {0.06, 0.072, 0.084, 0.096, 0.108, 0.12, 0.132}; alpha
+// 0.55; colours exactly one of the 7 area-tier colours.
+#[cfg(not(target_arch = "wasm32"))]
+fn lakes_self_test() {
+    let path = std::env::var("NEBULA_LAKES_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("lakes.bin readable");
+    let pts = parse_points_bin(&bytes).expect("lakes.bin parses");
+    assert_eq!(pts.len(), 20_000, "lakes point count");
+    let cols: [(f32, f32, f32); 7] = [
+        (0.55, 0.70, 0.85), (0.35, 0.80, 0.45), (0.95, 0.85, 0.35), (1.00, 0.60, 0.30),
+        (1.00, 0.45, 0.35), (0.80, 0.50, 1.00), (1.00, 0.95, 1.00),
+    ];
+    let sizes: [f32; 7] = [0.06, 0.072, 0.084, 0.096, 0.108, 0.12, 0.132];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "lakes radius {r}");
+        assert!(sizes.iter().any(|sz| (p.size - sz).abs() < 1e-6), "lakes size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "lakes alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "lakes colour not an area-tier palette colour"
+        );
+    }
+    println!("LAKES TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- Meteorites: native self-test over the shipped meteorites.bin ----
 // Contract of ../meteorites/gen_meteorites.py: exactly 20,000 points
 // (the 20,000 heaviest of the 32,187 kept NASA Meteorite Landings
@@ -3005,6 +3038,9 @@ async fn main() {
         if std::env::var("NEBULA_BRIDGES_FILE").is_ok() {
             bridges_self_test();
         }
+        if std::env::var("NEBULA_LAKES_FILE").is_ok() {
+            lakes_self_test();
+        }
         if std::env::var("NEBULA_ISLANDS_FILE").is_ok() {
             islands_self_test();
         }
@@ -3153,6 +3189,7 @@ async fn main() {
     let mut peaks_mode = false;
     let mut stadiums_mode = false;
     let mut bridges_mode = false;
+    let mut lakes_mode = false;
     let mut islands_mode = false;
     let mut meteorites_mode = false;
     let mut satellites_mode = false;
@@ -3177,7 +3214,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("islands.bin").await {
+        match macroquad::file::load_file("lakes.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    lakes_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("islands.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     islands_mode = true;
@@ -3471,6 +3516,7 @@ async fn main() {
             },
             },
             },
+            },
         }
     };
     let mut total_points = points.len();
@@ -3696,6 +3742,10 @@ async fn main() {
     }
     // Islands: true-position globe of radius 7.5 — same wide home.
     if islands_mode {
+        t_dist = 26.0;
+    }
+    // Lakes: true-position globe of radius 7.5 — same wide home.
+    if lakes_mode {
         t_dist = 26.0;
     }
     // Meteorites: true-position globe of radius 7.5 — same wide home.
@@ -4258,6 +4308,8 @@ async fn main() {
                     "NEBULA x OpenAlex"
                 } else if satellites_mode {
                     "NEBULA x Satellites"
+                } else if lakes_mode {
+                    "NEBULA x Lakes"
                 } else if islands_mode {
                     "NEBULA x Islands"
                 } else if bridges_mode {
