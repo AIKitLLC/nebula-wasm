@@ -182,12 +182,12 @@ fn generate_fog() -> Vec<GalaxyPoint> {
     let mut rng: u64 = 0x1234_5678_9abc_def0;
     (0..70)
         .map(|i| {
-            let t = rand01(&mut rng);
+            let t = gltf_rand01(&mut rng);
             let r = 9.5 * t.powf(0.65);
-            let a = i as f32 * 2.399_963_1 + r * 0.5 + (rand01(&mut rng) - 0.5) * 0.7;
-            let thick = (rand01(&mut rng) + rand01(&mut rng) - 1.0) * 1.5 * (1.0 - t * 0.6);
+            let a = i as f32 * 2.399_963_1 + r * 0.5 + (gltf_rand01(&mut rng) - 0.5) * 0.7;
+            let thick = (gltf_rand01(&mut rng) + gltf_rand01(&mut rng) - 1.0) * 1.5 * (1.0 - t * 0.6);
             let center = vec3(r * a.cos(), thick, r * a.sin());
-            let size = 1.6 + 2.8 * rand01(&mut rng);
+            let size = 1.6 + 2.8 * gltf_rand01(&mut rng);
             let mut color = if t < 0.5 {
                 let k = t * 2.0;
                 Color::new(0.92 - 0.25 * k, 0.95 - 0.45 * k, 1.0, 0.45)
@@ -304,7 +304,7 @@ fn generate_points() -> Vec<GalaxyPoint> {
             let r = 9.5 * t.powf(0.65);
             let a = i as f32 * golden + r * 0.5;
             // gaussian-ish thickness via sum of two uniforms
-            let thick = (rand01(&mut rng) + rand01(&mut rng) - 1.0) * 0.9 * (1.0 - t * 0.75);
+            let thick = (gltf_rand01(&mut rng) + gltf_rand01(&mut rng) - 1.0) * 0.9 * (1.0 - t * 0.75);
             let center = vec3(r * a.cos(), thick, r * a.sin());
             // Brightness tuning (2026-12-09, after Option A): with additive
             // blending, alpha 0.9 + large sprites burned the disk white once
@@ -315,7 +315,7 @@ fn generate_points() -> Vec<GalaxyPoint> {
             // clipping to white. Correction: the /255 fix also unmasked
             // alpha (byte 31 had been clamping to 1.0), so the true working
             // alpha is 0.45 -- the earlier 0.12 was far too dim.
-            let size = 0.04 + 0.11 * (1.0 - t) * (0.4 + 0.6 * rand01(&mut rng));
+            let size = 0.04 + 0.11 * (1.0 - t) * (0.4 + 0.6 * gltf_rand01(&mut rng));
             // colour ramp: white-blue core -> violet -> magenta edge
             let color = if t < 0.5 {
                 let k = t * 2.0;
@@ -329,7 +329,7 @@ fn generate_points() -> Vec<GalaxyPoint> {
         .collect();
     // deterministic shuffle so shedding chunks thins the galaxy uniformly
     for i in (1..pts.len()).rev() {
-        let j = (rand01(&mut rng) * (i + 1) as f32) as usize;
+        let j = (gltf_rand01(&mut rng) * (i + 1) as f32) as usize;
         pts.swap(i, j.min(i));
     }
     pts
@@ -450,6 +450,56 @@ fn shape_self_test() {
     assert!((0.40..=0.60).contains(&ring_y_neg), "ring y<0 fraction ~0.5: {ring_y_neg}");
     println!("SHAPE STATS cube_mean=({:.3},{:.3},{:.3}) cube_x_pos={cube_x_pos:.3} sphere_max_rad={sphere_max_rad:.3} ring_y_neg={ring_y_neg:.3}", cube_mean.0, cube_mean.1, cube_mean.2);
     println!("SHAPE TEST PASS spiral_y={sp_y:.3} sphere_y={sph_y:.3} ring_y={ring_y:.3} ring_rad={ring_rad:.3} cube_out={cube_out:.3} travel={mean_travel:.2}");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn galaxy_self_test() {
+    // §83 regression test for the rand01 [0, 0.5) bug in generate_points /
+    // generate_fog (same root cause as §81/§82). With the old half-range
+    // draws: galaxy thickness (u1+u2-1) was always <= 0 (disk entirely on
+    // one side of the plane, mean y = -0.28 in simulation), the size
+    // factor was capped at 0.7 of its range, the shuffle never picked
+    // j > i/2, and fog t stayed < 0.5 (radius capped ~6.0, the magenta
+    // colour branch never ran). Every assert below fails on that
+    // distribution and passes on the intended symmetric one.
+    let pts = generate_points();
+    let n = pts.len() as f32;
+    let mean_y = pts.iter().map(|p| p.center.y).sum::<f32>() / n;
+    let frac_y_pos = pts.iter().filter(|p| p.center.y > 0.0).count() as f32 / n;
+    // Shuffle proxy: a point's horizontal radius hr = 9.5 * t^0.65 is a
+    // strictly increasing function of its pre-shuffle index, so the
+    // original first 2,000 points are exactly those with hr < 2.127.
+    // A fair Fisher-Yates leaves ~half of them in the second half of
+    // the shuffled vec; the old j <= i/2 shuffle does not.
+    let early: Vec<usize> = pts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| (p.center.x * p.center.x + p.center.z * p.center.z).sqrt() < 2.127)
+        .map(|(idx, _)| idx)
+        .collect();
+    let early_second_half =
+        early.iter().filter(|&&idx| idx >= pts.len() / 2).count() as f32 / early.len() as f32;
+    let size_max = pts.iter().map(|p| p.size).fold(0.0f32, f32::max);
+    let fog = generate_fog();
+    let fog_r_max = fog
+        .iter()
+        .map(|p| (p.center.x * p.center.x + p.center.z * p.center.z).sqrt())
+        .fold(0.0f32, f32::max);
+    // Magenta-branch proxy from the real output: only the t >= 0.5
+    // branch drives the green channel below 0.49 (it is 0.50 - 0.28k);
+    // the t < 0.5 branch keeps g in [0.50, 0.95].
+    let fog_magenta = fog.iter().filter(|p| p.color.g < 0.49).count();
+    println!(
+        "GALAXY STATS mean_y={mean_y:.4} frac_y_pos={frac_y_pos:.4} early_count={} early_second_half={early_second_half:.4} size_max={size_max:.4} fog_r_max={fog_r_max:.3} fog_magenta={fog_magenta}/{}",
+        early.len(),
+        fog.len()
+    );
+    assert!((0.44..=0.56).contains(&frac_y_pos), "galaxy y>0 fraction ~0.5: {frac_y_pos}");
+    assert!(mean_y.abs() < 0.05, "galaxy mean y ~0: {mean_y}");
+    assert!((0.40..=0.60).contains(&early_second_half), "shuffle spreads early points: {early_second_half}");
+    assert!(fog_r_max > 8.5, "fog radius reaches 9.5: max {fog_r_max}");
+    assert!(fog_magenta > 0, "fog magenta branch (t>=0.5) runs: {fog_magenta}");
+    println!("GALAXY TEST PASS mean_y={mean_y:.4} frac_y_pos={frac_y_pos:.4} fog_r_max={fog_r_max:.3} fog_magenta={fog_magenta}");
 }
 
 // ---- Day 12 mini-game: Morph Match (procedural galaxy only) ----
@@ -3071,6 +3121,7 @@ async fn main() {
         audio_self_test();
         hero_self_test();
         shape_self_test();
+        galaxy_self_test();
         game_self_test();
         tour_self_test();
         playground_self_test();
