@@ -369,24 +369,24 @@ fn shape_positions(shape: u8, base: &[GalaxyPoint]) -> Vec<Vec3> {
                     let y = 1.0 - (fi / (n - 1).max(1) as f32) * 2.0;
                     let rr = (1.0 - y * y).max(0.0).sqrt();
                     let th = golden * fi;
-                    let rad = 6.2 + 2.0 * rand01(&mut rng);
+                    let rad = 6.2 + 2.0 * gltf_rand01(&mut rng);
                     vec3(rad * rr * th.cos(), rad * y, rad * rr * th.sin())
                 }
                 2 => {
                     // Torus: main radius 7.0 in the disk plane, tube
                     // radius up to 1.15 (sqrt for uniform tube density).
                     let a = golden * fi;
-                    let tube_a = rand01(&mut rng) * std::f32::consts::TAU;
-                    let tube_r = 1.15 * rand01(&mut rng).sqrt();
+                    let tube_a = gltf_rand01(&mut rng) * std::f32::consts::TAU;
+                    let tube_r = 1.15 * gltf_rand01(&mut rng).sqrt();
                     let ring_r = 7.0 + tube_r * tube_a.cos();
                     vec3(ring_r * a.cos(), tube_r * tube_a.sin(), ring_r * a.sin())
                 }
                 _ => {
                     // Filled cube, half-size 6.3 (fits the disk's frame).
                     vec3(
-                        (rand01(&mut rng) * 2.0 - 1.0) * 6.3,
-                        (rand01(&mut rng) * 2.0 - 1.0) * 6.3,
-                        (rand01(&mut rng) * 2.0 - 1.0) * 6.3,
+                        (gltf_rand01(&mut rng) * 2.0 - 1.0) * 6.3,
+                        (gltf_rand01(&mut rng) * 2.0 - 1.0) * 6.3,
+                        (gltf_rand01(&mut rng) * 2.0 - 1.0) * 6.3,
                     )
                 }
             }
@@ -432,6 +432,23 @@ fn shape_self_test() {
     // morph actually travels: mean spiral->sphere distance is large
     let mean_travel = spiral.iter().zip(&sphere).map(|(a, b)| (*a - *b).length()).sum::<f32>() / n as f32;
     assert!(mean_travel > 2.0, "mean morph travel {mean_travel}");
+    // §82 regression asserts for the rand01 [0,0.5) bug in shape_positions:
+    // the old code put the cube entirely in the negative octant (mean
+    // -3.15 per axis, no x>0), capped sphere radius at 7.2, and kept the
+    // ring tube in y>=0 only. These asserts fail on the old distribution.
+    let cube_mean = (
+        cube.iter().map(|p| p.x).sum::<f32>() / n as f32,
+        cube.iter().map(|p| p.y).sum::<f32>() / n as f32,
+        cube.iter().map(|p| p.z).sum::<f32>() / n as f32,
+    );
+    assert!(cube_mean.0.abs() < 0.35 && cube_mean.1.abs() < 0.35 && cube_mean.2.abs() < 0.35, "cube centred: {cube_mean:?}");
+    let cube_x_pos = cube.iter().filter(|p| p.x > 0.0).count() as f32 / n as f32;
+    assert!((0.44..=0.56).contains(&cube_x_pos), "cube x>0 fraction ~0.5: {cube_x_pos}");
+    let sphere_max_rad = sphere.iter().map(|p| p.length()).fold(0.0f32, f32::max);
+    assert!(sphere_max_rad > 7.9, "sphere radius reaches 8.2: max {sphere_max_rad}");
+    let ring_y_neg = ring.iter().filter(|p| p.y < 0.0).count() as f32 / n as f32;
+    assert!((0.40..=0.60).contains(&ring_y_neg), "ring y<0 fraction ~0.5: {ring_y_neg}");
+    println!("SHAPE STATS cube_mean=({:.3},{:.3},{:.3}) cube_x_pos={cube_x_pos:.3} sphere_max_rad={sphere_max_rad:.3} ring_y_neg={ring_y_neg:.3}", cube_mean.0, cube_mean.1, cube_mean.2);
     println!("SHAPE TEST PASS spiral_y={sp_y:.3} sphere_y={sph_y:.3} ring_y={ring_y:.3} ring_rad={ring_rad:.3} cube_out={cube_out:.3} travel={mean_travel:.2}");
 }
 
