@@ -941,6 +941,20 @@ fn config_self_test() {
     println!("CONFIG TEST PASS finishes={} sizes={:?}", FINISH_COUNT, SIZE_STEPS);
 }
 
+// Full-range RNG for glTF surface sampling ONLY (2026-12-19, compare
+// §81): same LCG as rand01 but scaled by 2^31 like hard_rand, so it
+// covers [0, 1). The global rand01 only returns [0, 0.5) — fine for the
+// galaxy modes built and screenshot-verified on it, but wrong here:
+// pick never reached the second half of the cumulative-area table and
+// r1/r2 covered only half the barycentric range. rand01 itself is
+// deliberately left untouched; every other mode keeps its distribution.
+fn gltf_rand01(state: &mut u64) -> f32 {
+    *state = state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    ((*state >> 33) as u32) as f32 / 2147483648.0
+}
+
 // Area-weighted surface sampling -> MAX_POINTS GalaxyPoints, centred
 // and scaled so the model's largest extent spans ~15 world units.
 // Colour = the galaxy ramp by relative radius; deterministic RNG.
@@ -972,15 +986,15 @@ fn glb_to_points(mesh: &GlbMesh) -> Vec<GalaxyPoint> {
     let mut rng: u64 = 0x51_7c_c1_b7_27_22_0a_95;
     let mut pts = Vec::with_capacity(MAX_POINTS);
     for _ in 0..MAX_POINTS {
-        let pick = rand01(&mut rng) * total;
+        let pick = gltf_rand01(&mut rng) * total;
         let t = cum.partition_point(|&c| c < pick).min(tris - 1);
         let (a, b, c) = (vert(mesh.indices[t * 3]), vert(mesh.indices[t * 3 + 1]), vert(mesh.indices[t * 3 + 2]));
-        let (r1, r2) = (rand01(&mut rng), rand01(&mut rng));
+        let (r1, r2) = (gltf_rand01(&mut rng), gltf_rand01(&mut rng));
         let sq = r1.sqrt();
         let p = a * (1.0 - sq) + b * (sq * (1.0 - r2)) + c * (sq * r2);
         let rel = (p.length() / 7.5).clamp(0.0, 1.0);
         let color = finish_color(0, rel);
-        pts.push(GalaxyPoint { center: p, size: 0.05 + 0.09 * rand01(&mut rng), color });
+        pts.push(GalaxyPoint { center: p, size: 0.05 + 0.09 * gltf_rand01(&mut rng), color });
     }
     pts
 }
