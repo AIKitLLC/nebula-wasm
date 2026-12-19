@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Smithsonian — 1903 Wright Flyer: 20.000 điểm lấy mẫu bề mặt từ mesh quét 3D (Smithsonian Open Access, CC0)</title>
+<meta name="description" content="Smithsonian Open Access (CC0): mô hình quét 3D của 1903 Wright Flyer (Smithsonian Institution / National Air and Space Museum) — GLB engine-tier 6.078.492 B, 130.436 đỉnh, 149.980 tam giác, KHÔNG dùng extension nén — được lấy mẫu bề mặt theo diện tích thành đúng 20.000 điểm và vẽ 3D bằng Rust + macroquad WASM, màu theo ramp NEBULA. Đây là demo hình học (như gltf/), không query rulite.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback { display: none; color: #dfe6ff; background: #05060f; font: 16px/1.5 system-ui, sans-serif; text-align: center; padding: 15vh 24px 0; }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; max-width: 560px; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the Wright Flyer cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Smithsonian Open Access (CC0) — vật thể “1903 Wright Flyer”, tín nhiệm Smithsonian Institution / National Air and Space Museum, qua bản đóng gói lại codepawl/smithsonian-3d-glb trên Hugging Face; bản này dùng GLB tầng engine (6.078.492 B, 130.436 đỉnh, 149.980 tam giác, extensionsUsed = không có — không nén meshopt/webp/quantization)<br>
+Bản vẽ: đúng 20.000 điểm lấy mẫu BỀ MẶT theo diện tích tam giác (seed tất định) từ mesh quét, chuẩn hoá vào khung của demo gltf (chiều lớn nhất — sải cánh 12,29 m — trải 15 đơn vị thế giới; tỉ lệ điểm đo được 14,995 × 3,345 × 7,835 = sải × cao × dài), màu = ramp nebula của chế độ glTF theo bán kính tương đối, cỡ điểm 0,05–0,14, alpha 0,45; kéo để xoay · GIỚI HẠN TRUNG THỰC: đây là ĐÁM MÂY ĐIỂM lấy mẫu từ mesh quét — KHÔNG phải mô hình có texture/PBR gốc (giới hạn glTF đã ghi ở §28 của trang so sánh: không material/texture/da/xương/hoạt hình); tầng objects/ của dataset dùng EXT_meshopt_compression + EXT_texture_webp + KHR_mesh_quantization nên loader GLB viết tay của NEBULA không đọc được và KHÔNG được dùng; demo này là demo hình học như gltf/ — nó KHÔNG query rulite</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+</body>
+</html>

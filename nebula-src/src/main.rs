@@ -1795,6 +1795,49 @@ fn rivers_self_test() {
     println!("RIVERS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Smithsonian: native self-test over the shipped smithsonian.bin ----
+// Contract of ../smithsonian/gen_smithsonian.mjs: exactly 20,000
+// points area-weighted surface-sampled (deterministic seed) from the
+// engine-tier GLB of the 1903 Wright Flyer (Smithsonian Open Access
+// CC0 via HF codepawl/smithsonian-3d-glb; 130,436 verts, 149,980
+// tris), centred and scaled so the largest extent (the 12.29 m
+// wingspan) spans 15 world units; colours = finish_color(0, rel)
+// (the gltf-mode nebula ramp), alpha 0.45, sizes in [0.05, 0.14].
+// Biplane proportions are part of the contract: span (x) > length
+// (z) > height (y).
+#[cfg(not(target_arch = "wasm32"))]
+fn smithsonian_self_test() {
+    let path = std::env::var("NEBULA_SMITHSONIAN_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("smithsonian.bin readable");
+    let pts = parse_points_bin(&bytes).expect("smithsonian.bin parses");
+    assert_eq!(pts.len(), 20_000, "smithsonian point count");
+    let (mut mn, mut mx) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in &pts {
+        let v = [p.center.x, p.center.y, p.center.z];
+        for k in 0..3 {
+            mn[k] = mn[k].min(v[k]);
+            mx[k] = mx[k].max(v[k]);
+        }
+        assert!(p.center.length() <= 7.7, "smithsonian radius {}", p.center.length());
+        assert!((0.049..=0.141).contains(&p.size), "smithsonian size {}", p.size);
+        assert!((p.color.a - 0.45).abs() < 1e-6, "smithsonian alpha");
+        let e = finish_color(0, p.center.length() / 7.5);
+        assert!(
+            (p.color.r - e.r).abs() < 1e-5 && (p.color.g - e.g).abs() < 1e-5 && (p.color.b - e.b).abs() < 1e-5,
+            "smithsonian colour not finish_color(0, rel)"
+        );
+    }
+    let span = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]];
+    assert!(span[0] > 14.0 && span[0] <= 15.01, "smithsonian span x {}", span[0]);
+    assert!(span[2] > 7.0 && span[2] <= 7.87, "smithsonian span z {}", span[2]);
+    assert!(span[1] > 2.5 && span[1] <= 3.4, "smithsonian span y {}", span[1]);
+    assert!(span[0] > span[2] && span[2] > span[1], "smithsonian biplane proportions");
+    println!(
+        "SMITHSONIAN TEST PASS total={} span=({:.3},{:.3},{:.3})",
+        pts.len(), span[0], span[1], span[2]
+    );
+}
+
 // ---- Meteorites: native self-test over the shipped meteorites.bin ----
 // Contract of ../meteorites/gen_meteorites.py: exactly 20,000 points
 // (the 20,000 heaviest of the 32,187 kept NASA Meteorite Landings
@@ -3074,6 +3117,9 @@ async fn main() {
         if std::env::var("NEBULA_RIVERS_FILE").is_ok() {
             rivers_self_test();
         }
+        if std::env::var("NEBULA_SMITHSONIAN_FILE").is_ok() {
+            smithsonian_self_test();
+        }
         if std::env::var("NEBULA_LAKES_FILE").is_ok() {
             lakes_self_test();
         }
@@ -3225,6 +3271,7 @@ async fn main() {
     let mut peaks_mode = false;
     let mut stadiums_mode = false;
     let mut bridges_mode = false;
+    let mut smithsonian_mode = false;
     let mut rivers_mode = false;
     let mut lakes_mode = false;
     let mut islands_mode = false;
@@ -3251,7 +3298,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("rivers.bin").await {
+        match macroquad::file::load_file("smithsonian.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    smithsonian_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("rivers.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     rivers_mode = true;
@@ -3529,6 +3584,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -4358,6 +4414,8 @@ async fn main() {
                     "NEBULA x OpenAlex"
                 } else if satellites_mode {
                     "NEBULA x Satellites"
+                } else if smithsonian_mode {
+                    "NEBULA x Smithsonian"
                 } else if rivers_mode {
                     "NEBULA x Rivers"
                 } else if lakes_mode {
