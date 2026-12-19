@@ -159,13 +159,6 @@ void main() {
 }
 "#;
 
-fn rand01(state: &mut u64) -> f32 {
-    *state = state
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
-    ((*state >> 33) as u32) as f32 / u32::MAX as f32
-}
-
 #[derive(Clone, Copy)]
 struct GalaxyPoint {
     center: Vec3,
@@ -1029,12 +1022,13 @@ fn config_self_test() {
 }
 
 // Full-range RNG for glTF surface sampling ONLY (2026-12-19, compare
-// §81): same LCG as rand01 but scaled by 2^31 like hard_rand, so it
-// covers [0, 1). The global rand01 only returns [0, 0.5) — fine for the
-// galaxy modes built and screenshot-verified on it, but wrong here:
-// pick never reached the second half of the cumulative-area table and
-// r1/r2 covered only half the barycentric range. rand01 itself is
-// deliberately left untouched; every other mode keeps its distribution.
+// §81): same LCG as hard_rand, scaled by 2^31, so it covers [0, 1).
+// The old global rand01 only returned [0, 0.5) — fine for the galaxy
+// modes built and screenshot-verified on it, but wrong here: pick
+// never reached the second half of the cumulative-area table and
+// r1/r2 covered only half the barycentric range. rand01 was removed
+// in §88: it had 0 callers left after every call site moved to
+// gltf_rand01 in §81–§84; every other mode keeps its distribution.
 fn gltf_rand01(state: &mut u64) -> f32 {
     *state = state
         .wrapping_mul(6364136223846793005)
@@ -5328,9 +5322,9 @@ fn parse_hard_bin(bytes: &[u8]) -> Option<u32> {
     Some(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]))
 }
 
-/// The hard module's own RNG: same LCG family as rand01 but scaled
-/// to the full [0, 1) range (rand01 tops out at 0.5 — fine for the
-/// galaxy's uses, wrong for the city's branch probabilities).
+/// The hard module's own RNG: same LCG family as gltf_rand01, scaled
+/// to the full [0, 1) range (the old rand01 topped out at 0.5 — fine
+/// for the galaxy's uses, wrong for the city's branch probabilities).
 fn hard_rand(state: &mut u64) -> f32 {
     *state = state
         .wrapping_mul(6364136223846793005)
