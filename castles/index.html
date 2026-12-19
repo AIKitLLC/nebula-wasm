@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Castles — 20.000 lâu đài Wikidata trên rulite WASM</title>
+<meta name="description" content="Wikidata (CC0, snapshot 2026-12-19): 20.000 lâu đài (P31/P279* của Q23413) có tọa độ (P625) được rulite WASM query trực tiếp trong trang (group_by quốc gia / bậc tuổi theo thế kỷ khởi dựng P571, lọc lâu đài có năm khởi dựng và trước năm 1000, tra tên kèm point() và link Wikidata theo QID); bản đồ 3D vẽ 20.000 lâu đài tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, màu theo bậc tuổi — năm khởi dựng chỉ có ở 5.309 trong 34.022 lâu đài đủ điều kiện (15,6%), luật chọn ưu tiên mọi lâu đài đã biết năm nên bản đồ chứa đủ cả 5.309 lâu đài đó.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback { display: none; color: #dfe6ff; background: #05060f; font: 16px/1.5 system-ui, sans-serif; text-align: center; padding: 15vh 24px 0; }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel { position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px); color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif; background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px; }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button { background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif; }
+  #panel button:hover { background: #1f2c63; }
+  #panel input { background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif; }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the Castles map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Wikidata (CC0 — dữ liệu cộng đồng, không có bảo chứng chính thức), truy vấn SPARQL các mục là lâu đài (P31/P279* của Q23413) có tọa độ (P625), chụp 2026-12-19: 37.675 dòng thô / 34.103 QID duy nhất<br>
+Bản đồ: 20.000 lâu đài vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo BẬC TUỔI từ năm khởi dựng (P571): chưa rõ năm = xám · trước 1000 = trắng · 1000–1199 = cam · 1200–1299 = vàng · 1300–1399 = xanh lục · 1400–1599 = xanh dương nhạt · từ 1600 = tím; cỡ điểm = 0,06 + bậc × 0,012 · Quy tắc chọn (tất định, ghi rõ): mỗi QID lấy dòng ĐẦU TIÊN trả về, loại 81 mục tọa độ không phải điểm Trái Đất thập phân thuần (80 mục P625 dạng “somevalue” không có tọa độ thật, 1 mục ký hiệu khoa học) còn 34.022 mục đủ điều kiện — VƯỢT ngân sách 20.000 điểm, nên bản đồ lấy MỌI lâu đài đã biết năm khởi dựng trước (cũ nhất trước, hòa theo số QID tăng dần) rồi bổ sung lâu đài chưa rõ năm theo số QID tăng dần cho đủ 20.000; thứ tự file theo số QID tăng dần · GIỚI HẠN TRUNG THỰC: năm khởi dựng (P571) chỉ đọc được ở 5.309 / 34.022 lâu đài đủ điều kiện (15,6%) — 28.687 mục không có P571 và 26 mục P571 dạng “somevalue” không có năm; nhờ luật chọn ưu tiên, bản đồ chứa ĐỦ cả 5.309 lâu đài đã biết năm (26,5% số điểm đã vẽ), 14.691 điểm còn lại mang bậc xám “chưa rõ năm khởi dựng” — bậc xám là “chưa biết”, KHÔNG phải “mới” · Trung vị năm khởi dựng đã biết 1300, sớm nhất đã khai: Carteia (Q97616842, Tây Ban Nha, năm −939 tức 939 TCN theo đúng số P571 đã khai — một di tích cổ được Wikidata xếp vào cây lâu đài) · 666 mục đã vẽ không có nhãn tiếng Anh nên nhãn hiển thị chính là mã QID; 2 mục đã vẽ không có quốc gia (P17) · Đức dẫn đầu số lâu đài đã vẽ (4.796) vì dữ liệu lâu đài Đức được Wikidata nhập hàng loạt — số mục Wikidata, không phải xếp hạng thật · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 20.000 lâu đài Wikidata ngay trong trang</h2>
+  <div>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-tier">Theo bậc tuổi</button>
+    <button id="b-known">Có năm khởi dựng</button>
+    <button id="b-old">Trước năm 1000</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên lâu đài, ví dụ Neuschwanstein Castle…">
+    <button id="b-lookup">Tra lâu đài</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu lâu đài…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+const fmtYear = (y) => y === -9999 ? "chưa rõ năm khởi dựng" : (y < 0 ? `năm ${fmt(-y)} TCN` : `năm ${fmt(y)}`);
+let engine = null, meta = null, N = 0, sidecar = null;
+const C = { ctry: 1, tier: 2, year: 3, lat: 4, lon: 5, qid: 6 };
+const TIER_NAMES = ["chưa rõ năm khởi dựng", "trước 1000", "1000–1199", "1200–1299", "1300–1399", "1400–1599", "từ 1600"];
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("castles_cols.bin.gz"), fetch("castles_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("castles");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("castles", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("castles", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("castles", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> lâu đài từ Wikidata (CC0, snapshot 2026-12-19; từ ${fmt(meta.sparql_rows)} dòng SPARQL thô, ${fmt(meta.unique_qids)} QID duy nhất, ${fmt(meta.eligible)} mục đủ điều kiện, loại ${fmt(meta.excluded_non_earth)} mục tọa độ không thuần) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.country_counts.Germany)}</b> lâu đài đã vẽ ở Đức · <b>${fmt(Object.keys(meta.country_counts).length)}</b> quốc gia · năm khởi dựng đã biết ở <b>${fmt(meta.inception_present_drawn)}</b> lâu đài đã vẽ (${(100 * meta.inception_present_eligible / meta.eligible).toFixed(1).replace(".", ",")}% của mọi lâu đài đủ điều kiện), trong đó <b>${fmt(meta.pre_1000)}</b> lâu đài trước năm 1000. ` +
+    `Lâu đài khai năm khởi dựng sớm nhất: <b>${s.name}</b> (${s.qid}, ${fmtYear(s.inception_year)}, ${s.country}, vĩ ${s.lat} / kinh ${s.lon}). Bản đồ 3D phía trên vẽ ${fmt(meta.rendered)} lâu đài tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia:", () => engine.group_by("castles", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} quốc gia (P17). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Đức và Pháp cao vì dữ liệu lâu đài ở đó được Wikidata nhập hàng loạt — số mục Wikidata, không phải số lâu đài thật của thế giới. Số đếm trên 20.000 lâu đài ĐÃ VẼ theo luật chọn đã ghi.)`;
+};
+document.getElementById("b-tier").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by bậc tuổi:", () => engine.group_by("castles", C.tier, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [`bậc ${k} — ${TIER_NAMES[k] || k}`, r.counts[i]]).sort((a, b) => a[0].localeCompare(b[0]));
+  out.innerHTML = html + `\n${fmt(r.keys.length)} bậc tuổi (theo thế kỷ của năm khởi dựng P571):\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Bậc 0 áp đảo vì năm khởi dựng chỉ được khai ở ${(100 * meta.inception_present_eligible / meta.eligible).toFixed(1).replace(".", ",")}% số lâu đài đủ điều kiện — bậc xám là “chưa biết”, không phải “mới”. Luật chọn ưu tiên đã đưa đủ 5.309 lâu đài biết năm vào bản đồ.)`;
+};
+document.getElementById("b-known").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter có năm khởi dựng:", () =>
+    engine.filter_count_sum("castles", C.year, "gt", -9000, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} lâu đài đã vẽ có năm khởi dựng (P571) đọc được — tức là TOÀN BỘ lâu đài đủ điều kiện đã biết năm (luật chọn ưu tiên); ${fmt(N - meta.inception_present_drawn)} lâu đài đã vẽ chưa rõ năm. Trên toàn bộ ${fmt(meta.eligible)} lâu đài đủ điều kiện, tỉ lệ biết năm là ${(100 * meta.inception_present_eligible / meta.eligible).toFixed(1).replace(".", ",")}%.`;
+};
+document.getElementById("b-old").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter trước năm 1000 (bậc 1):", () =>
+    engine.filter_count_sum("castles", C.tier, "gt", 0.5, 0)[0] - engine.filter_count_sum("castles", C.tier, "gt", 1.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} lâu đài đã vẽ có năm khởi dựng đã khai trước năm 1000 (gồm vài di tích cổ mang năm TCN như Carteia, −939 — số P571 nguyên bản trên Wikidata).`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 20.000 lâu đài (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("castles_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[3].toLowerCase() === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 20.000 lâu đài đã vẽ của snapshot 2026-12-19 (lâu đài cần có tọa độ P625 trên Wikidata và lọt luật chọn đã ghi).`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() lâu đài #${grow}:`, () => ({
+      ctry: engine.point("castles", grow, C.ctry), tier: engine.point("castles", grow, C.tier),
+      year: engine.point("castles", grow, C.year),
+      lat: engine.point("castles", grow, C.lat), lon: engine.point("castles", grow, C.lon),
+      qid: engine.point("castles", grow, C.qid),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `quốc gia ${meta.country_names[r.ctry] || r.ctry} · khởi dựng ${fmtYear(r.year)} (${TIER_NAMES[r.tier] || r.tier}) · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nXem trên Wikidata: <a href="https://www.wikidata.org/wiki/Q${r.qid}" target="_blank" rel="noopener" style="color:#8fb4ff">Q${r.qid} ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
