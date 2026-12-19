@@ -515,9 +515,12 @@ const GAME_ROUND_SECS: f32 = 12.0;
 
 // Deterministic target for a round: a shape different from the one
 // currently shown (so a round always needs at least one M press).
+// The draw uses the full-range gltf_rand01 (compare §84): the global
+// rand01 only returns [0, 0.5), so pick stayed in {0, 1} and, after
+// the +1 skip over current, shape 3 (cube) could never be a target.
 fn game_target(round: u8, current: u8) -> u8 {
     let mut s: u64 = 0x6a09_e667_f3bc_c909 ^ (round as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    let r = rand01(&mut s);
+    let r = gltf_rand01(&mut s);
     let mut pick = (r * (SHAPE_COUNT as f32 - 1.0)) as u8 % (SHAPE_COUNT - 1);
     if pick >= current % SHAPE_COUNT {
         pick += 1;
@@ -557,6 +560,23 @@ fn game_self_test() {
     assert_eq!(game_round_score(99.0), game_round_score(GAME_ROUND_SECS));
     // target choice is deterministic
     assert_eq!(game_target(2, 1), game_target(2, 1));
+    // coverage (compare §84): over a wide grid of rounds x currents,
+    // every target differs from its current shape, stays in range,
+    // and the target set covers ALL shapes -- cube (3) included. The
+    // old half-range rand01 draw failed this: cube count was 0.
+    let mut cover = [0u32; SHAPE_COUNT as usize];
+    for round in 0..=20u8 {
+        for current in 0..SHAPE_COUNT {
+            let t = game_target(round, current);
+            assert!(t != current, "grid round {round}: target {t} != current {current}");
+            assert!(t < SHAPE_COUNT, "grid target in range");
+            cover[t as usize] += 1;
+        }
+    }
+    for (shape, &n) in cover.iter().enumerate() {
+        assert!(n > 0, "shape {shape} is reachable as a target (count {n})");
+    }
+    println!("GAME TARGET COVERAGE spiral={} sphere={} ring={} cube={} (grid 21x4)", cover[0], cover[1], cover[2], cover[3]);
     println!("GAME TEST PASS rounds={GAME_ROUNDS} perfect_total={total} target0={}", game_target(0, 0));
 }
 
