@@ -1960,6 +1960,41 @@ fn castles_self_test() {
     println!("CASTLES TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Stations: native self-test over the shipped stations.bin ----
+// Contract of ../stations/gen_stations.py: exactly 20,000 points
+// (the OLDEST 20,000 of 25,847 deduped Earth-globe Wikidata train
+// stations with a parseable P571 inception year, drawn from 137,115
+// eligible stations with P625, snapshot 2026-12-19; file order QID
+// numeric asc) at TRUE lon/lat directions on the R=7.5 sphere;
+// sizes 0.06 + year_tier*0.012 in {0.06, 0.072, 0.084, 0.096,
+// 0.108, 0.12}; alpha 0.55; colours exactly one of the 6 year-tier
+// colours (tier 0 = inception unknown, grey -- no tier-0 or tier-5
+// points survive the oldest-first selection, but both stay in the
+// palette contract).
+#[cfg(not(target_arch = "wasm32"))]
+fn stations_self_test() {
+    let path = std::env::var("NEBULA_STATIONS_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("stations.bin readable");
+    let pts = parse_points_bin(&bytes).expect("stations.bin parses");
+    assert_eq!(pts.len(), 20_000, "stations point count");
+    let cols: [(f32, f32, f32); 6] = [
+        (0.62, 0.62, 0.68), (1.00, 0.95, 1.00), (1.00, 0.60, 0.30), (0.95, 0.85, 0.35),
+        (0.35, 0.80, 0.45), (0.55, 0.70, 0.85),
+    ];
+    let sizes: [f32; 6] = [0.06, 0.072, 0.084, 0.096, 0.108, 0.12];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "stations radius {r}");
+        assert!(sizes.iter().any(|sz| (p.size - sz).abs() < 1e-6), "stations size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "stations alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "stations colour not a year-tier palette colour"
+        );
+    }
+    println!("STATIONS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- Smithsonian: native self-test over the shipped smithsonian.bin ----
 // Contract of ../smithsonian/gen_smithsonian.mjs: exactly 20,000
 // points area-weighted surface-sampled (deterministic seed) from the
@@ -3286,6 +3321,9 @@ async fn main() {
         if std::env::var("NEBULA_CASTLES_FILE").is_ok() {
             castles_self_test();
         }
+        if std::env::var("NEBULA_STATIONS_FILE").is_ok() {
+            stations_self_test();
+        }
         if std::env::var("NEBULA_RIVERS_FILE").is_ok() {
             rivers_self_test();
         }
@@ -3445,6 +3483,7 @@ async fn main() {
     let mut bridges_mode = false;
     let mut smithsonian_mode = false;
     let mut waterfalls_mode = false;
+    let mut stations_mode = false;
     let mut castles_mode = false;
     let mut rivers_mode = false;
     let mut lakes_mode = false;
@@ -3472,7 +3511,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("castles.bin").await {
+        match macroquad::file::load_file("stations.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    stations_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("castles.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     castles_mode = true;
@@ -3811,6 +3858,7 @@ async fn main() {
             },
             },
             },
+            },
         }
     };
     let mut total_points = points.len();
@@ -4044,6 +4092,10 @@ async fn main() {
     }
     // Waterfalls: true-position globe of radius 7.5 — same wide home.
     if waterfalls_mode {
+        t_dist = 26.0;
+    }
+    // Stations: true-position globe of radius 7.5 — same wide home.
+    if stations_mode {
         t_dist = 26.0;
     }
     // Castles: true-position globe of radius 7.5 — same wide home.
@@ -4614,6 +4666,8 @@ async fn main() {
                     "NEBULA x OpenAlex"
                 } else if satellites_mode {
                     "NEBULA x Satellites"
+                } else if stations_mode {
+                    "NEBULA x Train Stations"
                 } else if castles_mode {
                     "NEBULA x Castles"
                 } else if waterfalls_mode {

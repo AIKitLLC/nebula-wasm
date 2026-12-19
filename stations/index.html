@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Train Stations — 20.000 nhà ga Wikidata trên rulite WASM</title>
+<meta name="description" content="Wikidata (CC0, snapshot 2026-12-19): 20.000 nhà ga (P31/P279* của Q55488) có tọa độ (P625) được rulite WASM query trực tiếp trong trang (group_by quốc gia / bậc năm mở cửa P571, lọc ga có năm mở cửa và trước 1850, tra tên sidecar lười + point() EXACT + link Wikidata); bản đồ 3D vẽ 20.000 nhà ga tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, màu theo bậc năm mở cửa — năm mở cửa chỉ có ở 25.847 trong 137.115 ga đủ điều kiện (18,9%), luật chọn ưu tiên ga cũ nhất nên bản đồ gồm 20.000 ga đã biết năm cũ nhất (1801–1996).">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback { display: none; color: #dfe6ff; background: #05060f; font: 16px/1.5 system-ui, sans-serif; text-align: center; padding: 15vh 24px 0; }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel { position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px); color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif; background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px; }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button { background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif; }
+  #panel button:hover { background: #1f2c63; }
+  #panel input { background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif; }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the Train Stations map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Wikidata (CC0 — dữ liệu cộng đồng, không có bảo chứng chính thức), truy vấn SPARQL các mục là nhà ga (P31/P279* của Q55488 — QID đã kiểm chứng qua Special:EntityData: “railway station”) có tọa độ (P625), chụp 2026-12-19: 170.071 dòng thô / 137.140 QID duy nhất<br>
+Bản đồ: 20.000 nhà ga vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo BẬC NĂM MỞ CỬA từ năm mở cửa/mở cửa (P571): chưa rõ năm = xám · trước 1850 = trắng · 1850–1899 = cam · 1900–1949 = vàng · 1950–1999 = xanh lục · từ 2000 = xanh dương nhạt; cỡ điểm = 0,06 + bậc × 0,012 · Quy tắc chọn (tất định, ghi rõ): mỗi QID lấy dòng ĐẦU TIÊN trả về, loại 25 mục tọa độ không phải điểm Trái Đất thập phân thuần (20 mục P625 dạng “somevalue” không có tọa độ thật) còn 137.115 mục đủ điều kiện — VƯỢT xa ngân sách 20.000 điểm, nên bản đồ lấy nhà ga đã biết năm mở cửa trước (cũ nhất trước, hòa theo số QID tăng dần) rồi bổ sung ga chưa rõ năm theo số QID tăng dần cho đủ 20.000; thứ tự file theo số QID tăng dần · GIỚI HẠN TRUNG THỰC: năm mở cửa (P571) chỉ đọc được ở 25.847 / 137.115 ga đủ điều kiện (18,9%) — và vì riêng số ga đã biết năm (25.847) đã vượt ngân sách, bản đồ CHỈ gồm 20.000 ga đã biết năm CŨ NHẤT (năm 1801–1996): không có ga nào trên bản đồ mang bậc xám “chưa rõ năm” hay bậc “từ 2000”, và 5.847 ga đã biết năm mới hơn (từ 1996) cùng toàn bộ ga chưa rõ năm đều KHÔNG có trên bản đồ này — đây là bản đồ các ga lâu đời nhất đã khai năm, không phải bản đồ mọi nhà ga · Trung vị năm mở cửa đã biết (toàn tập đủ điều kiện) 1940, sớm nhất đã khai: Sant Feliu de Llobregat station (Q1865224, Tây Ban Nha, năm 1801 theo đúng số P571 đã khai — số khai có thể gồm cả tiền thân của nhà ga, giữ nguyên như Wikidata khai) · 501 mục đã vẽ không có nhãn tiếng Anh nên nhãn hiển thị chính là mã QID; mọi ga đã vẽ đều có quốc gia (P17) · Nhật Bản dẫn đầu số ga đã vẽ (10.744) vì ga Nhật được Wikidata khai năm mở cửa rất đầy đủ và luật chọn ưu tiên ga cũ — số mục Wikidata, không phải xếp hạng thật · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 20.000 nhà ga Wikidata ngay trong trang</h2>
+  <div>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-tier">Theo bậc năm mở cửa</button>
+    <button id="b-known">Có năm mở cửa</button>
+    <button id="b-old">Trước 1850</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên nhà ga, ví dụ Sant Feliu de Llobregat station…">
+    <button id="b-lookup">Tra nhà ga</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu nhà ga…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "./rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+const fmtYear = (y) => y === -9999 ? "chưa rõ năm mở cửa" : (y < 0 ? `năm ${fmt(-y)} TCN` : `năm ${fmt(y)}`);
+let engine = null, meta = null, N = 0, sidecar = null;
+const C = { ctry: 1, tier: 2, year: 3, lat: 4, lon: 5, qid: 6 };
+const TIER_NAMES = ["chưa rõ năm mở cửa", "trước 1850", "1850–1899", "1900–1949", "1950–1999", "từ 2000"];
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("stations_cols.bin.gz"), fetch("stations_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("stations");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("stations", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("stations", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("stations", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> nhà ga từ Wikidata (CC0, snapshot 2026-12-19; từ ${fmt(meta.sparql_rows)} dòng SPARQL thô, ${fmt(meta.unique_qids)} QID duy nhất, ${fmt(meta.eligible)} mục đủ điều kiện, loại ${fmt(meta.excluded_non_earth)} mục tọa độ không thuần) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.country_counts.Japan)}</b> nhà ga đã vẽ ở Nhật Bản · <b>${fmt(Object.keys(meta.country_counts).length)}</b> quốc gia · năm mở cửa đã biết ở <b>${fmt(meta.inception_present_drawn)}</b> nhà ga đã vẽ (${(100 * meta.inception_present_eligible / meta.eligible).toFixed(1).replace(".", ",")}% của mọi nhà ga đủ điều kiện), trong đó <b>${fmt(meta.pre_1850)}</b> nhà ga trước 1850. ` +
+    `Nhà ga khai năm mở cửa sớm nhất: <b>${s.name}</b> (${s.qid}, ${fmtYear(s.inception_year)}, ${s.country}, vĩ ${s.lat} / kinh ${s.lon}). Bản đồ 3D phía trên vẽ ${fmt(meta.rendered)} nhà ga tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia:", () => engine.group_by("stations", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} quốc gia (P17). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Nhật Bản áp đảo vì ga Nhật được Wikidata khai năm mở cửa rất đầy đủ và luật chọn ưu tiên ga cũ nhất — số mục Wikidata, không phải số nhà ga thật của thế giới. Số đếm trên 20.000 nhà ga ĐÃ VẼ theo luật chọn đã ghi.)`;
+};
+document.getElementById("b-tier").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by bậc năm mở cửa:", () => engine.group_by("stations", C.tier, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [`bậc ${k} — ${TIER_NAMES[k] || k}`, r.counts[i]]).sort((a, b) => a[0].localeCompare(b[0]));
+  out.innerHTML = html + `\n${fmt(r.keys.length)} bậc năm mở cửa có mặt trong tập đã vẽ (theo năm mở cửa P571; bậc 0 và bậc 5 vắng mặt vì luật chọn chỉ lấy 20.000 ga đã biết năm cũ nhất, năm ≤ 1996):\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Trên toàn tập đủ điều kiện, năm mở cửa chỉ được khai ở ${(100 * meta.inception_present_eligible / meta.eligible).toFixed(1).replace(".", ",")}% số ga; 5.847 ga đã biết năm mới hơn (từ 1996, gồm mọi ga từ năm 2000) không lọt bản đồ vì luật chọn lấy ga cũ nhất trước.)`;
+};
+document.getElementById("b-known").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter có năm mở cửa:", () =>
+    engine.filter_count_sum("stations", C.year, "gt", -9000, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} nhà ga đã vẽ có năm mở cửa (P571) đọc được — tức là MỌI nhà ga đã vẽ đều có năm mở cửa: luật chọn lấy 20.000 ga đã biết năm CŨ NHẤT trong 25.847 ga đủ điều kiện đã biết năm; ${fmt(meta.inception_present_eligible - N)} ga đã biết năm mới hơn không lọt bản đồ. Trên toàn bộ ${fmt(meta.eligible)} nhà ga đủ điều kiện, tỉ lệ biết năm là ${(100 * meta.inception_present_eligible / meta.eligible).toFixed(1).replace(".", ",")}%.`;
+};
+document.getElementById("b-old").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter trước 1850 (bậc 1):", () =>
+    engine.filter_count_sum("stations", C.tier, "gt", 0.5, 0)[0] - engine.filter_count_sum("stations", C.tier, "gt", 1.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} nhà ga đã vẽ có năm mở cửa đã khai trước 1850 (sớm nhất: Sant Feliu de Llobregat station, năm 1801 — số P571 nguyên bản trên Wikidata, có thể gồm tiền thân của nhà ga).`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 20.000 nhà ga (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("stations_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[3].toLowerCase() === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 20.000 nhà ga đã vẽ của snapshot 2026-12-19 (nhà ga cần có tọa độ P625 trên Wikidata và lọt luật chọn đã ghi).`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() nhà ga #${grow}:`, () => ({
+      ctry: engine.point("stations", grow, C.ctry), tier: engine.point("stations", grow, C.tier),
+      year: engine.point("stations", grow, C.year),
+      lat: engine.point("stations", grow, C.lat), lon: engine.point("stations", grow, C.lon),
+      qid: engine.point("stations", grow, C.qid),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `quốc gia ${meta.country_names[r.ctry] || r.ctry} · mở cửa ${fmtYear(r.year)} (${TIER_NAMES[r.tier] || r.tier}) · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nXem trên Wikidata: <a href="https://www.wikidata.org/wiki/Q${r.qid}" target="_blank" rel="noopener" style="color:#8fb4ff">Q${r.qid} ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
