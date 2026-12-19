@@ -43,7 +43,7 @@
     }
   })();
 </script>
-<script src="mq_js_bundle.js"></script>
+<script src="../mq_js_bundle.js"></script>
 
 <div id="legend" style="position:fixed;top:12px;right:12px;z-index:10;max-width:308px;
   background:rgba(5,6,15,.82);border:1px solid #26305e;border-radius:10px;padding:12px 14px;
@@ -372,7 +372,7 @@ try {
     on_init: () => {},
   });
 
-  if (!window.__nebulaNoWebGL) load("nebula.wasm");
+  if (!window.__nebulaNoWebGL) load("../nebula.wasm");
 } catch (err) {
   statEl.textContent = "Không khởi động được LIVE movies: " + err.message;
   console.error(err);
