@@ -733,6 +733,14 @@ fn points_from_f32(records: &[f32]) -> Option<Vec<GalaxyPoint>> {
 // (see ../movies/build_movies.mjs). Returns None on any inconsistency so
 // the caller falls back to the procedural galaxy.
 fn parse_points_bin(bytes: &[u8]) -> Option<Vec<GalaxyPoint>> {
+    // PB2 pilot (2026-12-20): quantized points format — magic "PTB2" +
+    // u32 count + bbox min/max xyz (6 x f32) + size min/max (2 x f32),
+    // header 40 B; per point 12 B: xyz u16 quantized over the bbox axis,
+    // size u16 over [size_min, size_max], rgba u8 x4. Shipped only for
+    // globe/globe.bin + movies/points.bin; every other file stays legacy.
+    if bytes.len() >= 4 && &bytes[0..4] == b"PTB2" {
+        return parse_points_pb2(bytes);
+    }
     if bytes.len() < 32 || bytes.len() % 32 != 0 {
         return None;
     }
@@ -741,6 +749,100 @@ fn parse_points_bin(bytes: &[u8]) -> Option<Vec<GalaxyPoint>> {
         .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
         .collect();
     points_from_f32(&floats)
+}
+
+// PB2 parser: strict validation — exact file length for the declared
+// count, finite header ranges, and the dequantized records must pass the
+// exact same sanity gate as legacy records (points_from_f32). Any
+// inconsistency returns None so the caller falls back safely.
+fn parse_points_pb2(bytes: &[u8]) -> Option<Vec<GalaxyPoint>> {
+    if bytes.len() < 40 {
+        return None;
+    }
+    let u32le = |o: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(bytes.get(o..o + 4)?.try_into().ok()?))
+    };
+    let f32le = |o: usize| -> Option<f32> { Some(f32::from_bits(u32le(o)?)) };
+    let count = u32le(4)? as usize;
+    if count == 0 || count > 1_000_000 {
+        return None;
+    }
+    if bytes.len() != 40 + count * 12 {
+        return None;
+    }
+    let mut min = [0.0f32; 3];
+    let mut max = [0.0f32; 3];
+    for a in 0..3 {
+        min[a] = f32le(8 + a * 4)?;
+        max[a] = f32le(20 + a * 4)?;
+        if !min[a].is_finite() || !max[a].is_finite() || min[a] > max[a] {
+            return None;
+        }
+    }
+    let (size_min, size_max) = (f32le(32)?, f32le(36)?);
+    if !size_min.is_finite() || !size_max.is_finite() || size_min > size_max {
+        return None;
+    }
+    let deq = |q: u16, lo: f32, hi: f32| -> f32 {
+        if hi == lo {
+            lo
+        } else {
+            lo + (q as f32 / 65535.0) * (hi - lo)
+        }
+    };
+    let mut records: Vec<f32> = Vec::with_capacity(count * 8);
+    for i in 0..count {
+        let o = 40 + i * 12;
+        let q = |k: usize| -> u16 {
+            u16::from_le_bytes(bytes[o + k * 2..o + k * 2 + 2].try_into().unwrap())
+        };
+        records.push(deq(q(0), min[0], max[0]));
+        records.push(deq(q(1), min[1], max[1]));
+        records.push(deq(q(2), min[2], max[2]));
+        records.push(deq(q(3), size_min, size_max));
+        for c in 0..4 {
+            records.push(bytes[o + 8 + c] as f32 / 255.0);
+        }
+    }
+    // points_from_f32 re-checks finiteness + size/colour ranges per point
+    points_from_f32(&records)
+}
+
+// ---- PB2 pilot: native self-test over a PB2 file vs its legacy twin ----
+// NEBULA_PB2_FILE=<pb2> NEBULA_PB2_LEGACY_FILE=<legacy>: both must parse
+// to the same count and every field of every point must agree within
+// half a quantization step (xyz/size) or half an LSB (rgba).
+#[cfg(not(target_arch = "wasm32"))]
+fn pb2_self_test() {
+    let pb2_path = std::env::var("NEBULA_PB2_FILE").unwrap();
+    let legacy_path = std::env::var("NEBULA_PB2_LEGACY_FILE").unwrap();
+    let pb2 = parse_points_bin(&std::fs::read(&pb2_path).expect("pb2 readable"))
+        .expect("pb2 parses");
+    let legacy = parse_points_bin(&std::fs::read(&legacy_path).expect("legacy readable"))
+        .expect("legacy parses");
+    assert_eq!(pb2.len(), legacy.len(), "pb2 count == legacy count");
+    let (mut mx, mut my, mut mz, mut ms, mut mc) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    for (a, b) in pb2.iter().zip(legacy.iter()) {
+        mx = mx.max((a.center.x - b.center.x).abs());
+        my = my.max((a.center.y - b.center.y).abs());
+        mz = mz.max((a.center.z - b.center.z).abs());
+        ms = ms.max((a.size - b.size).abs());
+        mc = mc
+            .max((a.color.r - b.color.r).abs())
+            .max((a.color.g - b.color.g).abs())
+            .max((a.color.b - b.color.b).abs())
+            .max((a.color.a - b.color.a).abs());
+    }
+    // half-step bounds from the widest possible pilot ranges (bbox span
+    // <= 17, size span <= 0.14) plus f32 slack; the independent Python
+    // decoder checks the exact per-file half steps.
+    assert!(mx <= 1.4e-4 && my <= 1.4e-4 && mz <= 1.4e-4, "xyz err {mx} {my} {mz}");
+    assert!(ms <= 1.2e-6, "size err {ms}");
+    assert!(mc <= 0.5 / 255.0 + 1e-6, "rgba err {mc}");
+    println!(
+        "PB2 TEST PASS total={} first=({:.4},{:.4},{:.4}) max_err xyz=({mx:.2e},{my:.2e},{mz:.2e}) size={ms:.2e} rgba={mc:.2e}",
+        pb2.len(), pb2[0].center.x, pb2[0].center.y, pb2[0].center.z
+    );
 }
 
 // ---- Day 8 glTF spike: minimal in-app GLB loader ----
@@ -3341,6 +3443,9 @@ async fn main() {
         playground_self_test();
         config_self_test();
         hard_self_test();
+        if std::env::var("NEBULA_PB2_FILE").is_ok() {
+            pb2_self_test();
+        }
         if std::env::var("NEBULA_GLTF_FILE").is_ok() {
             gltf_self_test();
         }
