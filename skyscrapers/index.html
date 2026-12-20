@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Skyscrapers — 4.616 nhà chọc trời Wikidata trên rulite WASM</title>
+<meta name="description" content="Wikidata (CC0, snapshot 2026-12-20): toàn bộ 4.616 nhà chọc trời (P31/P279* của Q11303) có tọa độ (P625) đủ điều kiện được rulite WASM query trực tiếp trong trang (group_by quốc gia / bậc năm khởi dựng P571, lọc nhà chọc trời có năm khởi dựng và trước 1950, tra tên sidecar lười + point() EXACT + link Wikidata); bản đồ 3D vẽ 4.616 nhà chọc trời tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, màu theo bậc năm khởi dựng — năm khởi dựng có ở 2.942 trong 4.616 nhà chọc trời đủ điều kiện (63,7%) và tập đã vẽ là toàn bộ tập đủ điều kiện nên tỉ lệ đã vẽ cũng 63,7%.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback { display: none; color: #dfe6ff; background: #05060f; font: 16px/1.5 system-ui, sans-serif; text-align: center; padding: 15vh 24px 0; }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel { position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px); color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif; background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px; }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button { background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif; }
+  #panel button:hover { background: #1f2c63; }
+  #panel input { background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif; }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the Skyscrapers map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Wikidata (CC0 — dữ liệu cộng đồng, không có bảo chứng chính thức), truy vấn SPARQL các mục là nhà chọc trời (P31/P279* của Q11303 — QID đã kiểm chứng qua Special:EntityData: “skyscraper”) có tọa độ (P625), chụp 2026-12-20: 4.764 dòng thô / 4.616 QID duy nhất<br>
+Bản đồ: 4.616 nhà chọc trời vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo BẬC NĂM KHỞI DỰNG từ năm khởi dựng (P571, đọc qua nút giá trị psv:P571): chưa rõ năm = xám · trước 1950 = trắng · 1950–1979 = cam · 1980–1999 = vàng · 2000–2009 = xanh lục · 2010–2019 = xanh dương nhạt · từ 2020 = tím; cỡ điểm = 0,06 + bậc × 0,012 · Quy tắc chọn (tất định, ghi rõ): mỗi QID lấy dòng ĐẦU TIÊN trả về, loại 0 mục tọa độ không phải điểm Trái Đất thập phân thuần còn 4.616 mục đủ điều kiện — DƯỚI ngân sách 20.000 điểm, nên bản đồ vẽ TOÀN BỘ nhà chọc trời đủ điều kiện (luật ưu tiên nhà chọc trời đã biết năm khởi dựng trước — năm tăng dần, hòa theo số QID tăng dần — rồi nhà chọc trời chưa rõ năm theo số QID tăng dần, lấy 20.000, được giữ nguyên văn nhưng không cắt bỏ nhà chọc trời nào); thứ tự file theo số QID tăng dần · GIỚI HẠN TRUNG THỰC: năm khởi dựng (P571) đọc được ở 2.942 / 4.616 nhà chọc trời đủ điều kiện (63,7%) — và vì tập đã vẽ là toàn bộ tập đủ điều kiện, tỉ lệ biết năm trong tập đã vẽ cũng là 63,7%: 1.674 nhà chọc trời đã vẽ chưa rõ năm khởi dựng (bậc xám) · Trung vị năm khởi dựng đã biết (toàn tập đủ điều kiện) 1995,5, sớm nhất đã khai: Guy's Hospital (Q777039, Vương quốc Anh, năm 1721 theo đúng số P571 đã khai — Wikidata xếp bệnh viện này vào cây nhà chọc trời và năm 1721 là năm thành lập bệnh viện, giữ nguyên như khai) · 275 mục đã vẽ không có nhãn tiếng Anh nên nhãn hiển thị chính là mã QID; 39 mục đã vẽ không có quốc gia (P17) · Hoa Kỳ dẫn đầu số nhà chọc trời đã vẽ (1.707) — số mục Wikidata, không phải xếp hạng thật · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 4.616 nhà chọc trời Wikidata ngay trong trang</h2>
+  <div>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-tier">Theo bậc năm khởi dựng</button>
+    <button id="b-known">Có năm khởi dựng</button>
+    <button id="b-old">Trước 1950</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên nhà chọc trời, ví dụ Guy's Hospital…">
+    <button id="b-lookup">Tra nhà chọc trời</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu nhà chọc trời…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="../mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("../nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "../rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+const fmtYear = (y) => y === -9999 ? "chưa rõ năm khởi dựng" : (y < 0 ? `năm ${fmt(-y)} TCN` : `năm ${fmt(y)}`);
+let engine = null, meta = null, N = 0, sidecar = null;
+const C = { ctry: 1, tier: 2, year: 3, lat: 4, lon: 5, qid: 6 };
+const TIER_NAMES = ["chưa rõ năm khởi dựng", "trước 1950", "1950–1979", "1980–1999", "2000–2009", "2010–2019", "từ 2020"];
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("skyscrapers_cols.bin.gz"), fetch("skyscrapers_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("skyscrapers");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("skyscrapers", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("skyscrapers", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("skyscrapers", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> nhà chọc trời từ Wikidata (CC0, snapshot 2026-12-20; từ ${fmt(meta.sparql_rows)} dòng SPARQL thô, ${fmt(meta.unique_qids)} QID duy nhất, ${fmt(meta.eligible)} mục đủ điều kiện, loại ${fmt(meta.excluded_non_earth)} mục tọa độ không thuần) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.country_counts["United States"])}</b> nhà chọc trời đã vẽ ở Hoa Kỳ · <b>${fmt(Object.keys(meta.country_counts).length)}</b> quốc gia · năm khởi dựng đã biết ở <b>${fmt(meta.inception_present_drawn)}</b> nhà chọc trời đã vẽ (${(100 * meta.inception_present_eligible / meta.eligible).toFixed(1).replace(".", ",")}% của mọi nhà chọc trời đủ điều kiện), trong đó <b>${fmt(meta.pre_1800)}</b> nhà chọc trời trước 1950. ` +
+    `Nhà chọc trời khai năm khởi dựng sớm nhất: <b>${s.name}</b> (${s.qid}, ${fmtYear(s.inception_year)}, ${s.country}, vĩ ${s.lat} / kinh ${s.lon}). Bản đồ 3D phía trên vẽ ${fmt(meta.rendered)} nhà chọc trời tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia:", () => engine.group_by("skyscrapers", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} quốc gia (P17). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Số đếm trên 4.616 nhà chọc trời ĐÃ VẼ — toàn bộ tập đủ điều kiện theo luật chọn đã ghi — số mục Wikidata, không phải số nhà chọc trời thật của thế giới. Hoa Kỳ dẫn đầu vì đây là nơi nhà chọc trời hiện đại ra đời và được Wikidata ghi nhận dày nhất.)`;
+};
+document.getElementById("b-tier").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by bậc năm khởi dựng:", () => engine.group_by("skyscrapers", C.tier, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [`bậc ${k} — ${TIER_NAMES[k] || k}`, r.counts[i]]).sort((a, b) => a[0].localeCompare(b[0]));
+  out.innerHTML = html + `\n${fmt(r.keys.length)} bậc năm khởi dựng có mặt trong tập đã vẽ (theo năm khởi dựng P571; cả 7 bậc đều có mặt vì tập đã vẽ là toàn bộ tập đủ điều kiện — bậc 0 chưa rõ năm là 1.674 nhà chọc trời):\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Trên toàn tập đủ điều kiện, năm khởi dựng được khai ở ${(100 * meta.inception_present_eligible / meta.eligible).toFixed(1).replace(".", ",")}% số nhà chọc trời; tập đã vẽ là toàn bộ tập đủ điều kiện nên không nhà chọc trời nào bị luật chọn cắt bỏ.)`;
+};
+document.getElementById("b-known").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter có năm khởi dựng:", () =>
+    engine.filter_count_sum("skyscrapers", C.year, "gt", -9000, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} nhà chọc trời đã vẽ có năm khởi dựng (P571) đọc được — tập đã vẽ là TOÀN BỘ tập đủ điều kiện (4.616 nhà chọc trời, dưới ngân sách 20.000) nên tỉ lệ biết năm trong tập đã vẽ bằng đúng tỉ lệ của toàn tập đủ điều kiện: ${(100 * meta.inception_present_eligible / meta.eligible).toFixed(1).replace(".", ",")}%; ${fmt(N - r)} nhà chọc trời đã vẽ chưa rõ năm khởi dựng (bậc xám trên bản đồ).`;
+};
+document.getElementById("b-old").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter trước 1950 (bậc 1):", () =>
+    engine.filter_count_sum("skyscrapers", C.tier, "gt", 0.5, 0)[0] - engine.filter_count_sum("skyscrapers", C.tier, "gt", 1.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} nhà chọc trời đã vẽ có năm khởi dựng đã khai trước 1950 (sớm nhất: Guy's Hospital, năm 1721 — số P571 nguyên bản trên Wikidata).`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 4.616 nhà chọc trời (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("skyscrapers_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[3].toLowerCase() === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 4.616 nhà chọc trời đã vẽ của snapshot 2026-12-20 (nhà chọc trời cần có tọa độ P625 trên Wikidata và lọt luật chọn đã ghi).`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() nhà chọc trời #${grow}:`, () => ({
+      ctry: engine.point("skyscrapers", grow, C.ctry), tier: engine.point("skyscrapers", grow, C.tier),
+      year: engine.point("skyscrapers", grow, C.year),
+      lat: engine.point("skyscrapers", grow, C.lat), lon: engine.point("skyscrapers", grow, C.lon),
+      qid: engine.point("skyscrapers", grow, C.qid),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `quốc gia ${meta.country_names[r.ctry] || r.ctry} · khởi dựng ${fmtYear(r.year)} (${TIER_NAMES[r.tier] || r.tier}) · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nXem trên Wikidata: <a href="https://www.wikidata.org/wiki/Q${r.qid}" target="_blank" rel="noopener" style="color:#8fb4ff">Q${r.qid} ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
