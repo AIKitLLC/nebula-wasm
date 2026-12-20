@@ -2057,6 +2057,39 @@ fn universities_self_test() {
     println!("UNIVERSITIES TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Palaces: native self-test over the shipped palaces.bin ----
+// Contract of ../palaces/gen_palaces.py: exactly 18,302 points
+// (ALL eligible deduped Earth-globe Wikidata palaces with P625,
+// snapshot 2026-12-20; eligible 18,302 is below the 20,000 budget so
+// nothing is truncated; file order QID numeric asc) at TRUE lon/lat
+// directions on the R=7.5 sphere; sizes 0.06 + year_tier*0.012 in
+// {0.06, 0.072, 0.084, 0.096, 0.108, 0.12, 0.132}; alpha 0.55; colours
+// exactly one of the 7 year-tier colours (tier 0 = inception unknown,
+// grey -- 12,333 tier-0 points ARE present here, like Universities).
+#[cfg(not(target_arch = "wasm32"))]
+fn palaces_self_test() {
+    let path = std::env::var("NEBULA_PALACES_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("palaces.bin readable");
+    let pts = parse_points_bin(&bytes).expect("palaces.bin parses");
+    assert_eq!(pts.len(), 18_302, "palaces point count");
+    let cols: [(f32, f32, f32); 7] = [
+        (0.62, 0.62, 0.68), (1.00, 0.95, 1.00), (1.00, 0.60, 0.30), (0.95, 0.85, 0.35),
+        (0.35, 0.80, 0.45), (0.55, 0.70, 0.85), (0.80, 0.50, 1.00),
+    ];
+    let sizes: [f32; 7] = [0.06, 0.072, 0.084, 0.096, 0.108, 0.12, 0.132];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "palaces radius {r}");
+        assert!(sizes.iter().any(|sz| (p.size - sz).abs() < 1e-6), "palaces size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "palaces alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "palaces colour not a year-tier palette colour"
+        );
+    }
+    println!("PALACES TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- Smithsonian: native self-test over the shipped smithsonian.bin ----
 // Contract of ../smithsonian/gen_smithsonian.mjs: exactly 20,000
 // points area-weighted surface-sampled (deterministic seed) from the
@@ -3389,6 +3422,9 @@ async fn main() {
         if std::env::var("NEBULA_MUSEUMS_FILE").is_ok() {
             museums_self_test();
         }
+        if std::env::var("NEBULA_PALACES_FILE").is_ok() {
+            palaces_self_test();
+        }
         if std::env::var("NEBULA_UNIVERSITIES_FILE").is_ok() {
             universities_self_test();
         }
@@ -3552,6 +3588,7 @@ async fn main() {
     let mut smithsonian_mode = false;
     let mut waterfalls_mode = false;
     let mut museums_mode = false;
+    let mut palaces_mode = false;
     let mut universities_mode = false;
     let mut stations_mode = false;
     let mut castles_mode = false;
@@ -3581,7 +3618,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("universities.bin").await {
+        match macroquad::file::load_file("palaces.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    palaces_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("universities.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     universities_mode = true;
@@ -3947,6 +3992,7 @@ async fn main() {
             },
             },
             },
+            },
         }
     };
     let mut total_points = points.len();
@@ -4180,6 +4226,10 @@ async fn main() {
     }
     // Waterfalls: true-position globe of radius 7.5 — same wide home.
     if waterfalls_mode {
+        t_dist = 26.0;
+    }
+    // Palaces: true-position globe of radius 7.5 — same wide home.
+    if palaces_mode {
         t_dist = 26.0;
     }
     // Universities: true-position globe of radius 7.5 — same wide home.
@@ -4762,6 +4812,8 @@ async fn main() {
                     "NEBULA x OpenAlex"
                 } else if satellites_mode {
                     "NEBULA x Satellites"
+                } else if palaces_mode {
+                    "NEBULA x Palaces"
                 } else if universities_mode {
                     "NEBULA x Universities"
                 } else if museums_mode {
