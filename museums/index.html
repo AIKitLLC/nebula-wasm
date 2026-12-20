@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Museums — 20.000 bảo tàng Wikidata trên rulite WASM</title>
+<meta name="description" content="Wikidata (CC0, snapshot 2026-12-19): 20.000 bảo tàng (P31/P279* của Q33506) có tọa độ (P625) được rulite WASM query trực tiếp trong trang (group_by quốc gia / bậc năm khởi dựng P571, lọc bảo tàng có năm khởi dựng và trước 1800, tra tên sidecar lười + point() EXACT + link Wikidata); bản đồ 3D vẽ 20.000 bảo tàng tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, màu theo bậc năm khởi dựng — năm khởi dựng có ở 31.766 trong 70.203 bảo tàng đủ điều kiện (45,2%), luật chọn ưu tiên bảo tàng cũ nhất nên bản đồ gồm 20.000 bảo tàng đã biết năm cũ nhất (năm −4900–1994).">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback { display: none; color: #dfe6ff; background: #05060f; font: 16px/1.5 system-ui, sans-serif; text-align: center; padding: 15vh 24px 0; }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel { position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px); color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif; background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px; }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button { background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif; }
+  #panel button:hover { background: #1f2c63; }
+  #panel input { background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px; padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif; }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the Museums map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Wikidata (CC0 — dữ liệu cộng đồng, không có bảo chứng chính thức), truy vấn SPARQL các mục là bảo tàng (P31/P279* của Q33506 — QID đã kiểm chứng qua Special:EntityData: “museum”) có tọa độ (P625), chụp 2026-12-19: 93.687 dòng thô / 70.207 QID duy nhất<br>
+Bản đồ: 20.000 bảo tàng vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo BẬC NĂM KHỞI DỰNG từ năm khởi dựng (P571): chưa rõ năm = xám · trước 1800 = trắng · 1800–1849 = cam · 1850–1899 = vàng · 1900–1949 = xanh lục · 1950–1999 = xanh dương nhạt · từ 2000 = tím; cỡ điểm = 0,06 + bậc × 0,012 · Quy tắc chọn (tất định, ghi rõ): mỗi QID lấy dòng ĐẦU TIÊN trả về, loại 4 mục tọa độ không phải điểm Trái Đất thập phân thuần (1 mục P625 dạng “somevalue” không có tọa độ thật) còn 70.203 mục đủ điều kiện — VƯỢT xa ngân sách 20.000 điểm, nên bản đồ lấy bảo tàng đã biết năm khởi dựng trước (cũ nhất trước, hòa theo số QID tăng dần) rồi bổ sung bảo tàng chưa rõ năm theo số QID tăng dần cho đủ 20.000; thứ tự file theo số QID tăng dần · GIỚI HẠN TRUNG THỰC: năm khởi dựng (P571) đọc được ở 31.766 / 70.203 bảo tàng đủ điều kiện (45,2%) — và vì riêng số bảo tàng đã biết năm (31.766) đã vượt ngân sách, bản đồ CHỈ gồm 20.000 bảo tàng đã biết năm CŨ NHẤT (năm −4900–1994): không có bảo tàng nào trên bản đồ mang bậc xám “chưa rõ năm” hay bậc “từ 2000”, và 11.766 bảo tàng đã biết năm mới hơn (từ 1994) cùng toàn bộ bảo tàng chưa rõ năm đều KHÔNG có trên bản đồ này — đây là bản đồ các bảo tàng lâu đời nhất đã khai năm, không phải bản đồ mọi bảo tàng · Trung vị năm khởi dựng đã biết (toàn tập đủ điều kiện) 1984, sớm nhất đã khai: Goseck circle (Q675018, Đức, năm −4900 theo đúng số P571 đã khai — vòng tròn Goseck là di tích vòng tròn thời đồ đá mới, được Wikidata xếp vào cây bảo tàng, giữ nguyên như Wikidata khai) · 2.541 mục đã vẽ không có nhãn tiếng Anh nên nhãn hiển thị chính là mã QID; 8 mục đã vẽ không có quốc gia (P17) · Hoa Kỳ dẫn đầu số bảo tàng đã vẽ (2.361) — số mục Wikidata, không phải xếp hạng thật · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 20.000 bảo tàng Wikidata ngay trong trang</h2>
+  <div>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-tier">Theo bậc năm khởi dựng</button>
+    <button id="b-known">Có năm khởi dựng</button>
+    <button id="b-old">Trước 1800</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên bảo tàng, ví dụ Goseck circle…">
+    <button id="b-lookup">Tra bảo tàng</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu bảo tàng…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="../mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("../nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "../rulite/rul_sqlite_wasm.js";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+const fmtYear = (y) => y === -9999 ? "chưa rõ năm khởi dựng" : (y < 0 ? `năm ${fmt(-y)} TCN` : `năm ${fmt(y)}`);
+let engine = null, meta = null, N = 0, sidecar = null;
+const C = { ctry: 1, tier: 2, year: 3, lat: 4, lon: 5, qid: 6 };
+const TIER_NAMES = ["chưa rõ năm khởi dựng", "trước 1800", "1800–1849", "1850–1899", "1900–1949", "1950–1999", "từ 2000"];
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([gunzip("museums_cols.bin.gz"), fetch("museums_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("museums");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("museums", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("museums", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("museums", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> bảo tàng từ Wikidata (CC0, snapshot 2026-12-19; từ ${fmt(meta.sparql_rows)} dòng SPARQL thô, ${fmt(meta.unique_qids)} QID duy nhất, ${fmt(meta.eligible)} mục đủ điều kiện, loại ${fmt(meta.excluded_non_earth)} mục tọa độ không thuần) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.country_counts["United States"])}</b> bảo tàng đã vẽ ở Hoa Kỳ · <b>${fmt(Object.keys(meta.country_counts).length)}</b> quốc gia · năm khởi dựng đã biết ở <b>${fmt(meta.inception_present_drawn)}</b> bảo tàng đã vẽ (${(100 * meta.inception_present_eligible / meta.eligible).toFixed(1).replace(".", ",")}% của mọi bảo tàng đủ điều kiện), trong đó <b>${fmt(meta.pre_1800)}</b> bảo tàng trước 1800. ` +
+    `Bảo tàng khai năm khởi dựng sớm nhất: <b>${s.name}</b> (${s.qid}, ${fmtYear(s.inception_year)}, ${s.country}, vĩ ${s.lat} / kinh ${s.lon}). Bản đồ 3D phía trên vẽ ${fmt(meta.rendered)} bảo tàng tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia:", () => engine.group_by("museums", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} quốc gia (P17). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Số đếm trên 20.000 bảo tàng ĐÃ VẼ theo luật chọn đã ghi — số mục Wikidata, không phải số bảo tàng thật của thế giới.)`;
+};
+document.getElementById("b-tier").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by bậc năm khởi dựng:", () => engine.group_by("museums", C.tier, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [`bậc ${k} — ${TIER_NAMES[k] || k}`, r.counts[i]]).sort((a, b) => a[0].localeCompare(b[0]));
+  out.innerHTML = html + `\n${fmt(r.keys.length)} bậc năm khởi dựng có mặt trong tập đã vẽ (theo năm khởi dựng P571; bậc 0 và bậc 6 vắng mặt vì luật chọn chỉ lấy 20.000 bảo tàng đã biết năm cũ nhất, năm ≤ 1994):\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n") +
+    `\n(Trên toàn tập đủ điều kiện, năm khởi dựng được khai ở ${(100 * meta.inception_present_eligible / meta.eligible).toFixed(1).replace(".", ",")}% số bảo tàng; 11.766 bảo tàng đã biết năm mới hơn (từ 1994, gồm mọi bảo tàng từ năm 2000) không lọt bản đồ vì luật chọn lấy bảo tàng cũ nhất trước.)`;
+};
+document.getElementById("b-known").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter có năm khởi dựng:", () =>
+    engine.filter_count_sum("museums", C.year, "gt", -9000, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} bảo tàng đã vẽ có năm khởi dựng (P571) đọc được — tức là MỌI bảo tàng đã vẽ đều có năm khởi dựng: luật chọn lấy 20.000 bảo tàng đã biết năm CŨ NHẤT trong 31.766 bảo tàng đủ điều kiện đã biết năm; ${fmt(meta.inception_present_eligible - N)} bảo tàng đã biết năm mới hơn không lọt bản đồ. Trên toàn bộ ${fmt(meta.eligible)} bảo tàng đủ điều kiện, tỉ lệ biết năm là ${(100 * meta.inception_present_eligible / meta.eligible).toFixed(1).replace(".", ",")}%.`;
+};
+document.getElementById("b-old").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter trước 1800 (bậc 1):", () =>
+    engine.filter_count_sum("museums", C.tier, "gt", 0.5, 0)[0] - engine.filter_count_sum("museums", C.tier, "gt", 1.5, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} bảo tàng đã vẽ có năm khởi dựng đã khai trước 1800 (sớm nhất: Goseck circle, năm 4900 TCN — số P571 nguyên bản trên Wikidata của di tích vòng tròn thời đồ đá mới được xếp vào cây bảo tàng).`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 20.000 bảo tàng (chỉ lần đầu)…";
+    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("museums_sidecar.json.gz")));
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[3].toLowerCase() === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 20.000 bảo tàng đã vẽ của snapshot 2026-12-19 (bảo tàng cần có tọa độ P625 trên Wikidata và lọt luật chọn đã ghi).`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() bảo tàng #${grow}:`, () => ({
+      ctry: engine.point("museums", grow, C.ctry), tier: engine.point("museums", grow, C.tier),
+      year: engine.point("museums", grow, C.year),
+      lat: engine.point("museums", grow, C.lat), lon: engine.point("museums", grow, C.lon),
+      qid: engine.point("museums", grow, C.qid),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `quốc gia ${meta.country_names[r.ctry] || r.ctry} · khởi dựng ${fmtYear(r.year)} (${TIER_NAMES[r.tier] || r.tier}) · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nXem trên Wikidata: <a href="https://www.wikidata.org/wiki/Q${r.qid}" target="_blank" rel="noopener" style="color:#8fb4ff">Q${r.qid} ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
