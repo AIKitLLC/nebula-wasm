@@ -149,8 +149,9 @@ document.getElementById("b-lookup").onclick = async () => {
   const q = document.getElementById("q").value.trim().toLowerCase();
   if (!q) return;
   if (!sidecar) {
-    out.textContent = "Đang tải danh sách accession + tên protein (17 MB gz, chỉ lần đầu)…";
-    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("uniprot_sidecar.json.gz")));
+    out.textContent = "Đang tải danh sách accession + tên protein (8,5 MB gz, chỉ lần đầu)…";
+    const enc = JSON.parse(new TextDecoder().decode(await gunzip("uniprot_sidecar2.json.gz")));
+    sidecar = enc[2].map((r) => [r[0], r[1], enc[0][r[2]], enc[1][r[3]]]);
   }
   const hits = [];
   for (let i = 0; i < N && hits.length < 6; i++) {
