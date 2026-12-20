@@ -833,11 +833,23 @@ fn pb2_self_test() {
             .max((a.color.b - b.color.b).abs())
             .max((a.color.a - b.color.a).abs());
     }
-    // half-step bounds from the widest possible pilot ranges (bbox span
-    // <= 17, size span <= 0.14) plus f32 slack; the independent Python
-    // decoder checks the exact per-file half steps.
-    assert!(mx <= 1.4e-4 && my <= 1.4e-4 && mz <= 1.4e-4, "xyz err {mx} {my} {mz}");
-    assert!(ms <= 1.2e-6, "size err {ms}");
+    // Per-file half-step bounds read from the PB2 header itself (bbox /
+    // size ranges), plus f32 dequantization slack (~2 ulp at these
+    // magnitudes). The pilot hardcoded 1.4e-4 from its two files' spans
+    // (<= 17); the 2026-12-20 rollout files span up to ~22.8, where the
+    // true half step is up to ~1.75e-4 — the old bound false-failed
+    // correct parses. The independent Python decoder checks the same
+    // per-file half steps in f64.
+    let hdr = std::fs::read(&pb2_path).expect("pb2 re-readable");
+    let f32_at = |o: usize| f32::from_le_bytes(hdr[o..o + 4].try_into().unwrap());
+    let half = |a: usize, b: usize| (f32_at(b) - f32_at(a)) as f64 / 65535.0 / 2.0 + 4e-6;
+    let (hx, hy, hz) = (half(8, 20), half(12, 24), half(16, 28));
+    let hs = (f32_at(36) - f32_at(32)) as f64 / 65535.0 / 2.0 + 1e-7;
+    assert!(
+        (mx as f64) <= hx && (my as f64) <= hy && (mz as f64) <= hz,
+        "xyz err {mx} {my} {mz} vs half-steps {hx} {hy} {hz}"
+    );
+    assert!((ms as f64) <= hs, "size err {ms} vs half-step {hs}");
     assert!(mc <= 0.5 / 255.0 + 1e-6, "rgba err {mc}");
     println!(
         "PB2 TEST PASS total={} first=({:.4},{:.4},{:.4}) max_err xyz=({mx:.2e},{my:.2e},{mz:.2e}) size={ms:.2e} rgba={mc:.2e}",
@@ -2192,6 +2204,39 @@ fn palaces_self_test() {
     println!("PALACES TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Skyscrapers: native self-test over the shipped skyscrapers.bin ----
+// Contract of ../skyscrapers/gen_skyscrapers.py: exactly 4,616 points
+// (ALL eligible deduped Earth-globe Wikidata skyscrapers with P625,
+// snapshot 2026-12-20; eligible 4,616 is below the 20,000 budget so
+// nothing is truncated; file order QID numeric asc) at TRUE lon/lat
+// directions on the R=7.5 sphere; sizes 0.06 + year_tier*0.012 in
+// {0.06, 0.072, 0.084, 0.096, 0.108, 0.12, 0.132}; alpha 0.55; colours
+// exactly one of the 7 year-tier colours (tier 0 = inception unknown,
+// grey -- 1,674 tier-0 points ARE present here).
+#[cfg(not(target_arch = "wasm32"))]
+fn skyscrapers_self_test() {
+    let path = std::env::var("NEBULA_SKYSCRAPERS_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("skyscrapers.bin readable");
+    let pts = parse_points_bin(&bytes).expect("skyscrapers.bin parses");
+    assert_eq!(pts.len(), 4_616, "skyscrapers point count");
+    let cols: [(f32, f32, f32); 7] = [
+        (0.62, 0.62, 0.68), (1.00, 0.95, 1.00), (1.00, 0.60, 0.30), (0.95, 0.85, 0.35),
+        (0.35, 0.80, 0.45), (0.55, 0.70, 0.85), (0.80, 0.50, 1.00),
+    ];
+    let sizes: [f32; 7] = [0.06, 0.072, 0.084, 0.096, 0.108, 0.12, 0.132];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "skyscrapers radius {r}");
+        assert!(sizes.iter().any(|sz| (p.size - sz).abs() < 1e-6), "skyscrapers size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "skyscrapers alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "skyscrapers colour not a year-tier palette colour"
+        );
+    }
+    println!("SKYSCRAPERS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- Smithsonian: native self-test over the shipped smithsonian.bin ----
 // Contract of ../smithsonian/gen_smithsonian.mjs: exactly 20,000
 // points area-weighted surface-sampled (deterministic seed) from the
@@ -2926,6 +2971,131 @@ fn parse_segment(bytes: &[u8]) -> Option<Segment> {
     Some(Segment { fps, width, height, start_frame, frames: body.to_vec() })
 }
 
+// ---- VD2 (2026-12-20): delta+RLE lossless segment format ----
+// File seg_NN.vd2, all LE:
+//   header 20 B: "NVD2" | u16 ver=1 | u16 fps | u16 width | u16 height
+//                | u32 start_frame | u32 frame_count
+//   table: frame_count x (u32 offset, u32 size), offsets absolute
+//   per-frame payload: u16 token stream producing width*height deltas,
+//     delta[i] = frame[i] XOR prev_frame[i] (prev = zeros for frame 0)
+//     token t: t & 0x8000 -> zero-run, count = t & 0x7FFF (>= 1)
+//              t & 0x4000 -> reserved, invalid
+//              else       -> literal-run, count = t & 0x3FFF (>= 1),
+//                            followed by count u16 literal delta values
+// Decodes to the exact legacy Segment body (byte-exact vs seg_NN.bin,
+// verified 160/160 frames by an independent Python decoder). Any
+// inconsistency returns None so the caller falls back to legacy.
+fn parse_segment_vd2(bytes: &[u8]) -> Option<Segment> {
+    if bytes.len() < 20 || &bytes[0..4] != b"NVD2" {
+        return None;
+    }
+    let u16le = |i: usize| -> Option<u32> {
+        Some(u16::from_le_bytes(bytes.get(i..i + 2)?.try_into().ok()?) as u32)
+    };
+    let u32le = |i: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(bytes.get(i..i + 4)?.try_into().ok()?))
+    };
+    if u16le(4)? != 1 {
+        return None;
+    }
+    let (fps, width, height) = (u16le(6)?, u16le(8)?, u16le(10)?);
+    let start_frame = u32le(12)?;
+    let frame_count = u32le(16)? as usize;
+    if fps == 0 || fps > 120 || !(16..=4096).contains(&width) || !(16..=4096).contains(&height) {
+        return None;
+    }
+    if frame_count == 0 || frame_count > 10_000 {
+        return None;
+    }
+    if bytes.len() < 20 + frame_count * 8 {
+        return None;
+    }
+    let npix = width as usize * height as usize;
+    let mut prev = vec![0u16; npix];
+    let mut frames: Vec<u8> = Vec::with_capacity(frame_count * npix * 2);
+    for f in 0..frame_count {
+        let tbase = 20 + f * 8;
+        let (off, size) = (u32le(tbase)? as usize, u32le(tbase + 4)? as usize);
+        if size == 0 || size % 2 != 0 || off.checked_add(size)? > bytes.len() {
+            return None;
+        }
+        let payload = &bytes[off..off + size];
+        let nvals = size / 2;
+        let val = |k: usize| -> u16 {
+            u16::from_le_bytes(payload[k * 2..k * 2 + 2].try_into().unwrap())
+        };
+        let mut delta = vec![0u16; npix];
+        let (mut ti, mut pos) = (0usize, 0usize);
+        while pos < npix {
+            if ti >= nvals {
+                return None;
+            }
+            let t = val(ti);
+            ti += 1;
+            if t & 0x8000 != 0 {
+                let cnt = (t & 0x7FFF) as usize;
+                if cnt == 0 || pos + cnt > npix {
+                    return None;
+                }
+                pos += cnt; // delta already zero there
+            } else if t & 0x4000 != 0 {
+                return None;
+            } else {
+                let cnt = (t & 0x3FFF) as usize;
+                if cnt == 0 || pos + cnt > npix || ti + cnt > nvals {
+                    return None;
+                }
+                for k in 0..cnt {
+                    delta[pos + k] = val(ti + k);
+                }
+                ti += cnt;
+                pos += cnt;
+            }
+        }
+        if ti != nvals {
+            return None;
+        }
+        for i in 0..npix {
+            let v = delta[i] ^ prev[i];
+            prev[i] = v;
+            frames.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    Some(Segment { fps, width, height, start_frame, frames })
+}
+
+// Try VD2 first (magic-routed), then the legacy NSEG parser untouched.
+fn parse_segment_any(bytes: &[u8]) -> Option<Segment> {
+    if bytes.len() >= 4 && &bytes[0..4] == b"NVD2" {
+        return parse_segment_vd2(bytes);
+    }
+    parse_segment(bytes)
+}
+
+// ---- VD2 native self-test: NEBULA_VD2_FILE + NEBULA_VD2_LEGACY_FILE ----
+// The VD2 parse of a segment must equal the legacy parse byte-for-byte.
+#[cfg(not(target_arch = "wasm32"))]
+fn vd2_self_test() {
+    let vd2_path = std::env::var("NEBULA_VD2_FILE").unwrap();
+    let legacy_path = std::env::var("NEBULA_VD2_LEGACY_FILE").unwrap();
+    let vd2_bytes = std::fs::read(&vd2_path).expect("vd2 readable");
+    let legacy_bytes = std::fs::read(&legacy_path).expect("legacy readable");
+    let a = parse_segment_vd2(&vd2_bytes).expect("vd2 parses");
+    let b = parse_segment(&legacy_bytes).expect("legacy parses");
+    assert_eq!(a.fps, b.fps, "vd2 fps");
+    assert_eq!(a.width, b.width, "vd2 width");
+    assert_eq!(a.height, b.height, "vd2 height");
+    assert_eq!(a.start_frame, b.start_frame, "vd2 start_frame");
+    assert_eq!(a.frame_count(), b.frame_count(), "vd2 frame_count");
+    assert!(a.frames == b.frames, "vd2 frames byte-exact vs legacy");
+    println!(
+        "VD2 TEST PASS frames={} legacy={} vd2={}",
+        a.frame_count(),
+        legacy_bytes.len(),
+        vd2_bytes.len()
+    );
+}
+
 // Minimal extractors for the flat meta.json the pipeline emits — no serde
 // dependency for two numbers and one array.
 fn json_u32(text: &str, key: &str) -> Option<u32> {
@@ -2957,7 +3127,19 @@ fn json_f32_array(text: &str, key: &str) -> Vec<f32> {
 // lets the player prefetch the next segment without blocking rendering.
 struct PendingLoad {
     seg: usize,
+    vd2: bool, // true while trying seg_NN.vd2; falls back to seg_NN.bin
     fut: std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, macroquad::Error>>>>,
+}
+
+fn seg_load(seg: usize, vd2: bool) -> PendingLoad {
+    // load_file's future borrows the path, so leak it (<= total_segs tiny
+    // strings for the app's lifetime — bounded and intentional).
+    let path: &'static str = if vd2 {
+        Box::leak(format!("seg_{:02}.vd2", seg).into_boxed_str())
+    } else {
+        Box::leak(format!("seg_{:02}.bin", seg).into_boxed_str())
+    };
+    PendingLoad { seg, vd2, fut: Box::pin(macroquad::file::load_file(path)) }
 }
 
 fn poll_load(p: &mut PendingLoad) -> Option<Result<Vec<u8>, macroquad::Error>> {
@@ -3000,21 +3182,18 @@ async fn run_player(first: Segment, meta_text: Option<String>) {
                           why: &str| {
         let a = seg as u32 * seg_len;
         *last_query = format!(
-            "query ({}): frames {}-{} · seg_{:02}.bin · rulite point() x{}",
+            "query ({}): frames {}-{} · seg_{:02}.vd2 · rulite point() x{}",
             why,
             a,
             a + seg_len - 1,
             seg,
             seg_len * vw * vh
         );
-        // load_file's future borrows the path, so leak it (<= total_segs
-        // tiny strings for the app's lifetime — bounded and intentional).
-        let path: &'static str = Box::leak(format!("seg_{:02}.bin", seg).into_boxed_str());
-        *pending = Some(PendingLoad { seg, fut: Box::pin(macroquad::file::load_file(path)) });
+        *pending = Some(seg_load(seg, true));
     };
 
     let mut last_query = format!(
-        "query (startup): frames 0-{} · seg_00.bin · rulite point() x{}",
+        "query (startup): frames 0-{} · seg_00 (VD2 delta+RLE or legacy) · rulite point() x{}",
         seg_len - 1,
         seg_len * vw * vh
     );
@@ -3036,11 +3215,24 @@ async fn run_player(first: Segment, meta_text: Option<String>) {
         if let Some(p) = &mut pending {
             if let Some(res) = poll_load(p) {
                 let seg_idx = p.seg;
+                let was_vd2 = p.vd2;
                 pending = None;
-                if let Ok(bytes) = res {
-                    if let Some(seg) = parse_segment(&bytes) {
+                let parsed = match res {
+                    Ok(bytes) => parse_segment_any(&bytes),
+                    Err(_) => None,
+                };
+                match parsed {
+                    Some(seg) => {
+                        if !was_vd2 {
+                            last_query = last_query.replace(".vd2", ".bin (legacy fallback)");
+                        }
                         segs.insert(seg_idx, seg);
                     }
+                    // VD2 missing/corrupt -> retry this segment as legacy.
+                    None if was_vd2 => {
+                        pending = Some(seg_load(seg_idx, false));
+                    }
+                    None => {}
                 }
             }
         }
@@ -3446,6 +3638,9 @@ async fn main() {
         if std::env::var("NEBULA_PB2_FILE").is_ok() {
             pb2_self_test();
         }
+        if std::env::var("NEBULA_VD2_FILE").is_ok() {
+            vd2_self_test();
+        }
         if std::env::var("NEBULA_GLTF_FILE").is_ok() {
             gltf_self_test();
         }
@@ -3530,6 +3725,9 @@ async fn main() {
         if std::env::var("NEBULA_PALACES_FILE").is_ok() {
             palaces_self_test();
         }
+        if std::env::var("NEBULA_SKYSCRAPERS_FILE").is_ok() {
+            skyscrapers_self_test();
+        }
         if std::env::var("NEBULA_UNIVERSITIES_FILE").is_ok() {
             universities_self_test();
         }
@@ -3579,14 +3777,23 @@ async fn main() {
         return;
     }
 
-    // Player mode (NEBULA Player): if seg_00.bin sits next to the page, the
-    // video player owns the app; galaxy modes below never see segments.
-    if let Ok(bytes) = macroquad::file::load_file("seg_00.bin").await {
-        if let Some(seg) = parse_segment(&bytes) {
-            let meta = macroquad::file::load_string("meta.json").await.ok();
-            run_player(seg, meta).await;
-            return;
+    // Player mode (NEBULA Player): if a segment file sits next to the
+    // page, the video player owns the app; galaxy modes below never see
+    // segments. VD2 (seg_00.vd2) is tried first; the legacy seg_00.bin
+    // path is the untouched fallback when VD2 is absent or invalid.
+    let mut player_first: Option<Segment> = None;
+    if let Ok(bytes) = macroquad::file::load_file("seg_00.vd2").await {
+        player_first = parse_segment_vd2(&bytes);
+    }
+    if player_first.is_none() {
+        if let Ok(bytes) = macroquad::file::load_file("seg_00.bin").await {
+            player_first = parse_segment(&bytes);
         }
+    }
+    if let Some(seg) = player_first {
+        let meta = macroquad::file::load_string("meta.json").await.ok();
+        run_player(seg, meta).await;
+        return;
     }
 
     // NEBULA HARD mode: a hard.bin next to the page (magic + city seed)
@@ -3693,6 +3900,7 @@ async fn main() {
     let mut smithsonian_mode = false;
     let mut waterfalls_mode = false;
     let mut museums_mode = false;
+    let mut skyscrapers_mode = false;
     let mut palaces_mode = false;
     let mut universities_mode = false;
     let mut stations_mode = false;
@@ -3723,7 +3931,15 @@ async fn main() {
         // catalog at true directions, log-compressed radius; see
         // ../stars/gen_stars.py); then Day 10 globe; then Day 8 glTF;
         // then the points.bin data mode; else procedural.
-        match macroquad::file::load_file("palaces.bin").await {
+        match macroquad::file::load_file("skyscrapers.bin").await {
+            Ok(bytes) => match parse_points_bin(&bytes) {
+                Some(pts) => {
+                    skyscrapers_mode = true;
+                    (pts, true)
+                }
+                None => (generate_points(), false),
+            },
+            Err(_) => match macroquad::file::load_file("palaces.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
                     palaces_mode = true;
@@ -4098,6 +4314,7 @@ async fn main() {
             },
             },
             },
+            }
         }
     };
     let mut total_points = points.len();
@@ -4331,6 +4548,10 @@ async fn main() {
     }
     // Waterfalls: true-position globe of radius 7.5 — same wide home.
     if waterfalls_mode {
+        t_dist = 26.0;
+    }
+    // Skyscrapers: true-position globe of radius 7.5 — same wide home.
+    if skyscrapers_mode {
         t_dist = 26.0;
     }
     // Palaces: true-position globe of radius 7.5 — same wide home.
@@ -4917,6 +5138,8 @@ async fn main() {
                     "NEBULA x OpenAlex"
                 } else if satellites_mode {
                     "NEBULA x Satellites"
+                } else if skyscrapers_mode {
+                    "NEBULA x Skyscrapers"
                 } else if palaces_mode {
                     "NEBULA x Palaces"
                 } else if universities_mode {
