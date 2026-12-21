@@ -55,12 +55,30 @@ Quy tắc chọn v2 (đa dạng hoá): bước 1 giữ CHỈ hồ sơ mới nh�
 <a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
 <script type="module">
 import init, { Engine } from "../rulite/rul_sqlite_wasm.js";
+import { Decompress } from "../law/fzstd.mjs";
 const out = document.getElementById("out");
 const fmt = (n) => n.toLocaleString("vi-VN");
 let engine = null, meta = null, N = 0, sidecar = null;
 const C = { form: 1, cik: 2, filed: 3, filer: 4 };
 function timed(label, fn) { const t0 = performance.now(); const r = fn(); const ms = performance.now() - t0; return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` }; }
 async function gunzip(url) { const blob = await (await fetch(url)).blob(); const stream = blob.stream().pipeThrough(new DecompressionStream("gzip")); return new Response(stream).arrayBuffer(); }
+// ZST11 (compare §113): sidecar ships as zstd; decode with the fzstd module
+// vendored for the law page (shared, like ../nebula.wasm and ../rulite/).
+// Falls back to the gzip file if the .zst fetch/decode fails.
+async function loadSidecar() {
+  try {
+    const buf = new Uint8Array(await (await fetch("edgar_sidecar.json.zst")).arrayBuffer());
+    const chunks = [];
+    const d = new Decompress((c) => chunks.push(c));
+    for (let i = 0; i < buf.length; i += 65536) d.push(buf.subarray(i, i + 65536), i + 65536 >= buf.length);
+    let total = 0; for (const c of chunks) total += c.length;
+    const raw = new Uint8Array(total); let off = 0;
+    for (const c of chunks) { raw.set(c, off); off += c.length; }
+    return JSON.parse(new TextDecoder().decode(raw));
+  } catch (e) {
+    return JSON.parse(new TextDecoder().decode(await gunzip("edgar_sidecar.json.gz")));
+  }
+}
 async function boot() {
   await init();
   const [colsBuf, metaRes] = await Promise.all([gunzip("edgar_cols.bin.gz"), fetch("edgar_meta.json")]);
@@ -106,7 +124,7 @@ document.getElementById("b-lookup").onclick = async () => {
   if (!engine || !meta) return;
   const q = document.getElementById("q").value.trim().toLowerCase();
   if (!q) return;
-  if (!sidecar) { out.textContent = "Đang tải danh sách 20.000 hồ sơ đã vẽ (chỉ lần đầu)…"; sidecar = JSON.parse(new TextDecoder().decode(await gunzip("edgar_sidecar.json.gz"))); }
+  if (!sidecar) { out.textContent = "Đang tải danh sách 20.000 hồ sơ đã vẽ (chỉ lần đầu)…"; sidecar = await loadSidecar(); }
   const hits = [];
   for (let i = 0; i < sidecar.length && hits.length < 6; i++) if (sidecar[i][0].toLowerCase().includes(q)) hits.push(i);
   if (!hits.length) { out.textContent = `Không thấy "${q}" trong 20.000 hồ sơ của top v2 quý 3/2026 (top này gồm ${fmt(meta.distinct_ciks_top)} CIK với hồ sơ mới nhất cho mỗi cặp CIK × biểu mẫu, xếp theo filer_count — xem ghi chú phía trên). Công ty có thể vẫn có hồ sơ trong quý nhưng cặp (CIK × biểu mẫu) của chúng không lọt top 20.000.`; return; }
