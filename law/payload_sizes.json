@@ -14,11 +14,6 @@
   "shipped": 160176,
   "gz": true
  },
- "postings_u32.bin": {
-  "raw": 67866480,
-  "shipped": 19817954,
-  "gz": true
- },
  "vocab.json": {
   "raw": 830934,
   "shipped": 319304,
@@ -38,5 +33,10 @@
   "raw": 47134,
   "shipped": 47134,
   "gz": false
+ },
+ "postings_dv.bin": {
+  "raw": 17924135,
+  "shipped": 7085034,
+  "gz": true
  }
 }

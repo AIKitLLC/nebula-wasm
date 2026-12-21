@@ -43,6 +43,39 @@ export function parseU32Postings(buf) {
   return { n, term, doc };
 }
 
+// PDV1 layout (postings_dv.bin): u64 pair count, then a delta-varint
+// (unsigned LEB128) stream. For each pair i in (term, doc) order:
+//   varint(term[i] - (i ? term[i-1] : 0))
+//   varint(term changed or i==0 ? doc[i] : doc[i] - doc[i-1])
+// Decodes to exactly the same {n, term, doc} as parseU32Postings.
+export function parsePostingsDV(buf) {
+  const n = Number(new DataView(buf).getBigUint64(0, true));
+  const bytes = new Uint8Array(buf);
+  const term = new Uint32Array(n);
+  const doc = new Uint32Array(n);
+  let pos = 8;
+  function readVarint() {
+    let result = 0, shift = 0;
+    for (;;) {
+      const b = bytes[pos++];
+      result |= (b & 0x7f) << shift;
+      if (!(b & 0x80)) break;
+      shift += 7;
+    }
+    return result >>> 0;
+  }
+  let prevTerm = 0, prevDoc = 0;
+  for (let i = 0; i < n; i++) {
+    const dt = readVarint();
+    const t = (prevTerm + dt) >>> 0;
+    const dd = readVarint();
+    const d = (i === 0 || dt !== 0) ? dd : (prevDoc + dd) >>> 0;
+    term[i] = t; doc[i] = d;
+    prevTerm = t; prevDoc = d;
+  }
+  return { n, term, doc };
+}
+
 // ---- table loading ----
 // sectionsCols/edgesCols/edgesInCols: parseF64Cols results.
 // postings: parseU32Postings result. Returns per-table load ms.

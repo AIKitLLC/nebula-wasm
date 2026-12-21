@@ -64,10 +64,10 @@
     <a href="../flybrain/">NEBULA × Não ruồi</a>.</div>
 
   <div class="panel" id="loadPanel">
-    <h2>Dữ liệu luật (nạp lười, ~60,6 MB gzip)</h2>
+    <h2>Dữ liệu luật (nạp lười, ~47,9 MB gzip)</h2>
     <div class="note">Trang tĩnh này đọc được ngay; payload dữ liệu chỉ tải khi bạn tìm kiếm, mở một
       điều luật hoặc bấm nút dưới đây. Giai đoạn 1 (~2,7 MB): bảng điều luật + cạnh trích dẫn + từ vựng.
-      Giai đoạn 2 (~57,9 MB): chỉ mục toàn văn (postings u32) + toàn văn 166 MB. Sau giải nén, dữ liệu
+      Giai đoạn 2 (~45,1 MB): chỉ mục toàn văn (postings delta-varint, PDV1) + toàn văn 166 MB. Sau giải nén, dữ liệu
       chiếm ~310 MB trong bộ nhớ của tab.</div>
     <div style="margin:12px 0"><progress id="prog" value="0" max="100"></progress></div>
     <div class="log" id="loadLog">Chưa tải dữ liệu.</div>
@@ -149,7 +149,7 @@
       theo đúng thiết kế. Mọi khẳng định “bộ luật trích dẫn X” từ dataset này đều có nghĩa đúng như
       định nghĩa trên — không hơn, không kém.</p>
       <p><b>Engine:</b> rulite WASM (bản wasm-opt 336.804 B, dùng chung với các trang LIVE). Postings
-      lưu dạng cặp u32 (67,9 MB) thay vì f64 (135,7 MB) — chỉ mục lưu trữ giảm một nửa; giao nhau các
+      lưu dạng delta-varint (17.924.135 B thô, 7.085.034 B gzip) thay vì cặp u32 (67,9 MB) hay f64 (135,7 MB) — xem compare.html §102; giao nhau các
       danh sách postings theo thứ tự nhỏ-trước. Số đo đầy đủ của bản ship: xem
       <a href="../compare.html">compare.html §23</a>.</p>
     </div>
@@ -161,7 +161,7 @@
 
 <script type="module">
 import init, { Engine } from "../rulite/rul_sqlite_wasm.js";
-import { parseF64Cols, parseU32Postings, loadLawTables, loadPostings, makeLawSearch } from "./law-search.mjs";
+import { parseF64Cols, parsePostingsDV, loadLawTables, loadPostings, makeLawSearch } from "./law-search.mjs";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -222,10 +222,10 @@ async function ensureStage2() {
   if (!stage2Promise) stage2Promise = (async () => {
     const t0 = performance.now();
     const [postBuf, corpBuf] = await Promise.all([
-      fetchGz("postings_u32.bin", "chỉ mục toàn văn"), fetchGz("corpus.bin", "toàn văn bộ luật"),
+      fetchGz("postings_dv.bin", "chỉ mục toàn văn"), fetchGz("corpus.bin", "toàn văn bộ luật"),
     ]);
     corpusAB = corpBuf;
-    const postingsMs = loadPostings(engine, parseU32Postings(postBuf));
+    const postingsMs = loadPostings(engine, parsePostingsDV(postBuf));
     logLine(`Đã tải xong toàn bộ dữ liệu (${(performance.now() - t0).toFixed(0)} ms cho giai đoạn 2; postings nạp ${postingsMs.toFixed(0)} ms). Tìm kiếm và đọc toàn văn sẵn sàng.`);
     $("prog").value = 100;
   })();
