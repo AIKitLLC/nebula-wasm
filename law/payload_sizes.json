@@ -21,8 +21,9 @@
  },
  "corpus.bin": {
   "raw": 166329008,
-  "shipped": 38062165,
-  "gz": true
+  "shipped": 24425802,
+  "gz": false,
+  "zst": true
  },
  "law-meta.json": {
   "raw": 6484510,

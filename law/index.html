@@ -64,10 +64,11 @@
     <a href="../flybrain/">NEBULA × Não ruồi</a>.</div>
 
   <div class="panel" id="loadPanel">
-    <h2>Dữ liệu luật (nạp lười, ~47,9 MB gzip)</h2>
+    <h2>Dữ liệu luật (nạp lười, ~34,3 MB nén)</h2>
     <div class="note">Trang tĩnh này đọc được ngay; payload dữ liệu chỉ tải khi bạn tìm kiếm, mở một
-      điều luật hoặc bấm nút dưới đây. Giai đoạn 1 (~2,7 MB): bảng điều luật + cạnh trích dẫn + từ vựng.
-      Giai đoạn 2 (~45,1 MB): chỉ mục toàn văn (postings delta-varint, PDV1) + toàn văn 166 MB. Sau giải nén, dữ liệu
+      điều luật hoặc bấm nút dưới đây. Giai đoạn 1 (~2,7 MB gzip): bảng điều luật + cạnh trích dẫn + từ vựng.
+      Giai đoạn 2 (~31,5 MB): chỉ mục toàn văn (postings delta-varint, PDV1, gzip) + toàn văn 166 MB nén
+      <b>zstd</b> (24,4 MB, giải nén bằng decoder JS thuần fzstd ngay trong trang — CDZ1, xem compare.html §103). Sau giải nén, dữ liệu
       chiếm ~310 MB trong bộ nhớ của tab.</div>
     <div style="margin:12px 0"><progress id="prog" value="0" max="100"></progress></div>
     <div class="log" id="loadLog">Chưa tải dữ liệu.</div>
@@ -161,6 +162,7 @@
 
 <script type="module">
 import init, { Engine } from "../rulite/rul_sqlite_wasm.js";
+import { Decompress } from "./fzstd.mjs";
 import { parseF64Cols, parsePostingsDV, loadLawTables, loadPostings, makeLawSearch } from "./law-search.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -189,6 +191,30 @@ async function fetchGz(name, label) {
   }
   const blob = new Blob(chunks);
   return await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+}
+
+// CDZ1: corpus ships as zstd (corpus.zst), decoded by the vendored pure-JS
+// fzstd Decompress (streaming) — no DecompressionStream needed for this file.
+async function fetchZst(name, label) {
+  const res = await fetch(name + ".zst");
+  if (!res.ok) throw new Error("fetch " + name + ".zst -> " + res.status);
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  const d = new Decompress((c) => { chunks.push(c); total += c.length; });
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    gotGz += value.length;
+    $("prog").value = Math.min(100, Math.round(100 * gotGz / totalGz));
+    logLine(`Đang tải ${label}… ${(gotGz / 1e6).toFixed(1)} / ${(totalGz / 1e6).toFixed(1)} MB (zstd)`);
+    d.push(value);
+  }
+  d.push(new Uint8Array(0), true);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.length; }
+  return out.buffer;
 }
 
 async function ensureStage1() {
@@ -222,7 +248,7 @@ async function ensureStage2() {
   if (!stage2Promise) stage2Promise = (async () => {
     const t0 = performance.now();
     const [postBuf, corpBuf] = await Promise.all([
-      fetchGz("postings_dv.bin", "chỉ mục toàn văn"), fetchGz("corpus.bin", "toàn văn bộ luật"),
+      fetchGz("postings_dv.bin", "chỉ mục toàn văn"), fetchZst("corpus", "toàn văn bộ luật"),
     ]);
     corpusAB = corpBuf;
     const postingsMs = loadPostings(engine, parsePostingsDV(postBuf));
@@ -382,7 +408,7 @@ $("loadBtn").addEventListener("click", async () => {
   try {
     sizes = await (await fetch("payload_sizes.json")).json();
     totalGz = Object.values(sizes).reduce((a, s) => a + s.shipped, 0);
-  } catch (e) { totalGz = 60638938; }
+  } catch (e) { totalGz = 34269655; }
 })();
 </script>
 </body>
