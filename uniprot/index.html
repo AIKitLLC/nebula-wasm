@@ -76,6 +76,7 @@ Bản đồ: 20.000 protein lấy đều vòng tròn từ 24 sinh vật có nhi�
 <a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
 <script type="module">
 import init, { Engine } from "../rulite/rul_sqlite_wasm.js";
+import { Decompress } from "../law/fzstd.mjs";
 
 const out = document.getElementById("out");
 const fmt = (n) => n.toLocaleString("vi-VN");
@@ -94,6 +95,24 @@ async function gunzip(url) {
   const blob = await (await fetch(url)).blob();
   const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
   return new Response(stream).arrayBuffer();
+}
+
+// ZST3 (compare §105): sidecar2 ships as zstd; decode with the fzstd module
+// vendored for the law page (shared, like ../nebula.wasm and ../rulite/).
+// Falls back to the gzip file if the .zst fetch/decode fails.
+async function loadSidecarEnc() {
+  try {
+    const buf = new Uint8Array(await (await fetch("uniprot_sidecar2.json.zst")).arrayBuffer());
+    const chunks = [];
+    const d = new Decompress((c) => chunks.push(c));
+    for (let i = 0; i < buf.length; i += 65536) d.push(buf.subarray(i, i + 65536), i + 65536 >= buf.length);
+    let total = 0; for (const c of chunks) total += c.length;
+    const raw = new Uint8Array(total); let off = 0;
+    for (const c of chunks) { raw.set(c, off); off += c.length; }
+    return JSON.parse(new TextDecoder().decode(raw));
+  } catch (e) {
+    return JSON.parse(new TextDecoder().decode(await gunzip("uniprot_sidecar2.json.gz")));
+  }
 }
 
 async function boot() {
@@ -149,8 +168,8 @@ document.getElementById("b-lookup").onclick = async () => {
   const q = document.getElementById("q").value.trim().toLowerCase();
   if (!q) return;
   if (!sidecar) {
-    out.textContent = "Đang tải danh sách accession + tên protein (8,5 MB gz, chỉ lần đầu)…";
-    const enc = JSON.parse(new TextDecoder().decode(await gunzip("uniprot_sidecar2.json.gz")));
+    out.textContent = "Đang tải danh sách accession + tên protein (5,9 MB zst, chỉ lần đầu)…";
+    const enc = await loadSidecarEnc();
     sidecar = enc[2].map((r) => [r[0], r[1], enc[0][r[2]], enc[1][r[3]]]);
   }
   const hits = [];
