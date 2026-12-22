@@ -76,6 +76,7 @@ Bản đồ: mỗi sự kiện = 1 điểm tại vị trí địa lý THẬT (ki
 <a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
 <script type="module">
 import init, { Engine } from "../rulite/rul_sqlite_wasm.js";
+import { Decompress } from "../law/fzstd.mjs";
 
 const out = document.getElementById("out");
 const fmt = (n) => n.toLocaleString("vi-VN");
@@ -94,6 +95,24 @@ async function gunzip(url) {
   const blob = await (await fetch(url)).blob();
   const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
   return new Response(stream).arrayBuffer();
+}
+
+// ZST20 (compare §122): sidecar ships as zstd; decode with the fzstd module
+// vendored for the law page (shared, like ../nebula.wasm and ../rulite/).
+// Falls back to the gzip file if the .zst fetch/decode fails.
+async function loadSidecar() {
+  try {
+    const buf = new Uint8Array(await (await fetch("quake_sidecar.json.zst")).arrayBuffer());
+    const chunks = [];
+    const d = new Decompress((c) => chunks.push(c));
+    for (let i = 0; i < buf.length; i += 65536) d.push(buf.subarray(i, i + 65536), i + 65536 >= buf.length);
+    let total = 0; for (const c of chunks) total += c.length;
+    const raw = new Uint8Array(total); let off = 0;
+    for (const c of chunks) { raw.set(c, off); off += c.length; }
+    return JSON.parse(new TextDecoder().decode(raw));
+  } catch (e) {
+    return JSON.parse(new TextDecoder().decode(await gunzip("quake_sidecar.json.gz")));
+  }
 }
 
 async function boot() {
@@ -151,7 +170,7 @@ document.getElementById("b-lookup").onclick = async () => {
   if (!q) return;
   if (!sidecar) {
     out.textContent = "Đang tải danh sách 10.702 sự kiện đã vẽ (chỉ lần đầu)…";
-    sidecar = JSON.parse(new TextDecoder().decode(await gunzip("quake_sidecar.json.gz")));
+    sidecar = await loadSidecar();
   }
   const hits = [];
   for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
