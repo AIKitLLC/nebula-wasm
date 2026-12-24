@@ -46,29 +46,43 @@
 <script src="../mq_js_bundle.js"></script>
 <script type="module">
 import init, { Engine } from "../rulite/rul_sqlite_wasm.js";
+import { Decompress } from "../law/fzstd.mjs";
 
 const PX = 256 * 144, FPS = 20, FRAMES = 160;
 const bootEl = document.getElementById("boot");
-let engine = null, totalRows = 0, datasetBytes = 0, wireBytes = 0, bootMs = 0;
+let engine = null, totalRows = 0, datasetBytes = 0, wireBytes = 0, wireFmt = "raw", bootMs = 0;
 let fetchTimes = [];
 const brightness = new Float64Array(FRAMES / FPS);
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
 
 async function fetchDataset() {
-  // Wire copy is gzip (1.33 MB); the in-memory database column is the
-  // packed u16 form (11.80 MB). Fall back to the plain file when the
-  // browser lacks DecompressionStream or the .gz is missing.
+  // Wire copy is zstd (0.87 MB, §144); the in-memory database column is the
+  // packed u16 form (11.80 MB). Fall back to gzip, then to the plain file.
+  try {
+    const resp = await fetch("clip.u16col.zst");
+    if (!resp.ok) throw new Error("zst " + resp.status);
+    const zst = new Uint8Array(await resp.arrayBuffer());
+    const chunks = []; const d = new Decompress((c) => chunks.push(c));
+    for (let i = 0; i < zst.length; i += 65536) d.push(zst.subarray(i, i + 65536), i + 65536 >= zst.length);
+    let total = 0; for (const c of chunks) total += c.length;
+    const out = new Uint8Array(total); let off = 0;
+    for (const c of chunks) { out.set(c, off); off += c.length; }
+    wireBytes = zst.length; wireFmt = "zst";
+    return out.buffer;
+  } catch (e) { /* fall through to gzip */ }
   try {
     if ("DecompressionStream" in window) {
-      const blob = await (await fetch("clip.u16col.gz")).blob();
-      wireBytes = blob.size;
+      const resp = await fetch("clip.u16col.gz");
+      if (!resp.ok) throw new Error("gz " + resp.status);
+      const blob = await resp.blob();
+      wireBytes = blob.size; wireFmt = "gz";
       return await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
     }
     throw new Error("no DecompressionStream");
   } catch (e) {
     const buf = await (await fetch("clip.u16col")).arrayBuffer();
-    wireBytes = buf.byteLength;
+    wireBytes = buf.byteLength; wireFmt = "raw";
     return buf;
   }
 }
@@ -134,7 +148,7 @@ try {
 
   bootEl.textContent = "rulite LIVE sẵn sàng: " + totalRows.toLocaleString("en-US") +
     " rows · DB " + (datasetBytes / 1e6).toFixed(1) + " MB (tải " + (wireBytes / 1e6).toFixed(2) +
-    " MB gz) · boot " + bootMs.toFixed(0) + " ms — mỗi frame là 1 query slice_u16 lúc chạy.";
+    " MB " + wireFmt + ") · boot " + bootMs.toFixed(0) + " ms — mỗi frame là 1 query slice_u16 lúc chạy.";
   if (!window.__nebulaNoWebGL) load("../nebula.wasm");
 } catch (err) {
   bootEl.className = "err";
