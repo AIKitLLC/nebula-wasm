@@ -1,8 +1,9 @@
 {
  "sections_cols.bin": {
   "raw": 3390640,
-  "shipped": 494466,
-  "gz": true
+  "shipped": 333683,
+  "gz": false,
+  "zst": true
  },
  "edges_cols.bin": {
   "raw": 1437104,
