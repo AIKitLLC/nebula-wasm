@@ -7,13 +7,15 @@
  },
  "edges_cols.bin": {
   "raw": 1437104,
-  "shipped": 163107,
-  "gz": true
+  "shipped": 146751,
+  "gz": false,
+  "zst": true
  },
  "edges_in_cols.bin": {
   "raw": 958072,
-  "shipped": 160176,
-  "gz": true
+  "shipped": 146251,
+  "gz": false,
+  "zst": true
  },
  "vocab.json": {
   "raw": 830934,
