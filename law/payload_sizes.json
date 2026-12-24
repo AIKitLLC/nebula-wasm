@@ -17,8 +17,9 @@
  },
  "vocab.json": {
   "raw": 830934,
-  "shipped": 319304,
-  "gz": true
+  "shipped": 278117,
+  "gz": false,
+  "zst": true
  },
  "corpus.bin": {
   "raw": 166329008,
