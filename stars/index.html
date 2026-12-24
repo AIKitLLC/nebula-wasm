@@ -56,7 +56,7 @@
     <datalist id="named"></datalist>
     <button id="b-lookup">Tra cứu</button>
   </div>
-  <div id="out">Đang tải rulite WASM + catalog…</div>
+  <div id="out">Đang tải rulite WASM + catalog (2,7 MB zst)…</div>
 </div>
 <script>
   (function () {
@@ -77,6 +77,7 @@
 <a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
 <script type="module">
 import init, { Engine } from "../rulite/rul_sqlite_wasm.js";
+import { Decompress } from "../law/fzstd.mjs";
 
 const out = document.getElementById("out");
 const fmt = (n) => n.toLocaleString("vi-VN");
@@ -94,6 +95,18 @@ async function boot() {
   await init();
   const [colsBuf, metaRes] = await Promise.all([
     (async () => {
+      // Wire copy is zstd (2,7 MB, compare §146); fall back to gzip.
+      try {
+        const resp = await fetch("stars_cols.bin.zst");
+        if (!resp.ok) throw new Error("zst " + resp.status);
+        const zst = new Uint8Array(await resp.arrayBuffer());
+        const chunks = []; const d = new Decompress((c) => chunks.push(c));
+        for (let i = 0; i < zst.length; i += 65536) d.push(zst.subarray(i, i + 65536), i + 65536 >= zst.length);
+        let total = 0; for (const c of chunks) total += c.length;
+        const out = new Uint8Array(total); let off = 0;
+        for (const c of chunks) { out.set(c, off); off += c.length; }
+        return out.buffer;
+      } catch (e) { /* fall through to gzip */ }
       const blob = await (await fetch("stars_cols.bin.gz")).blob();
       const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
       return new Response(stream).arrayBuffer();
