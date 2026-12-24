@@ -64,7 +64,7 @@ Bản đồ: 20.000 ván mẫu, cụm theo nhóm khai cuộc ECO trên cầu, m�
     <button id="b-result">Theo kết quả</button>
     <button id="b-band">Elo 1800–2000 hai bên</button>
   </div>
-  <div id="out">Đang tải rulite WASM + 500.000 ván (6,1 MB gz)…</div>
+  <div id="out">Đang tải rulite WASM + 500.000 ván (5,0 MB zst)…</div>
 </div>
 <div id="replay">
   <h2>Phát lại ván cờ — giải mã legal-move-index trong trang</h2>
@@ -106,6 +106,7 @@ Bản đồ: 20.000 ván mẫu, cụm theo nhóm khai cuộc ECO trên cầu, m�
 <a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
 <script type="module">
 import init, { Engine } from "../rulite/rul_sqlite_wasm.js";
+import { Decompress } from "../law/fzstd.mjs";
 import { startState, legalMoves, makeMove } from "./chess.js";
 
 const out = document.getElementById("out");
@@ -128,6 +129,18 @@ async function boot() {
   await init();
   const [colsBuf, metaRes] = await Promise.all([
     (async () => {
+      // Wire copy is zstd (5,0 MB, compare §145); fall back to gzip.
+      try {
+        const resp = await fetch("chess_cols.bin.zst");
+        if (!resp.ok) throw new Error("zst " + resp.status);
+        const zst = new Uint8Array(await resp.arrayBuffer());
+        const chunks = []; const d = new Decompress((c) => chunks.push(c));
+        for (let i = 0; i < zst.length; i += 65536) d.push(zst.subarray(i, i + 65536), i + 65536 >= zst.length);
+        let total = 0; for (const c of chunks) total += c.length;
+        const out = new Uint8Array(total); let off = 0;
+        for (const c of chunks) { out.set(c, off); off += c.length; }
+        return out.buffer;
+      } catch (e) { /* fall through to gzip */ }
       const blob = await (await fetch("chess_cols.bin.gz")).blob();
       const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
       return new Response(stream).arrayBuffer();
