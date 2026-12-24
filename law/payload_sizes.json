@@ -27,8 +27,9 @@
  },
  "law-meta.json": {
   "raw": 6484510,
-  "shipped": 1574632,
-  "gz": true
+  "shipped": 1158841,
+  "gz": false,
+  "zst": true
  },
  "constitution.json": {
   "raw": 47134,

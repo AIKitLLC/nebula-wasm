@@ -64,9 +64,9 @@
     <a href="../flybrain/">NEBULA × Não ruồi</a>.</div>
 
   <div class="panel" id="loadPanel">
-    <h2>Dữ liệu luật (nạp lười, ~34,3 MB nén)</h2>
+    <h2>Dữ liệu luật (nạp lười, ~33,9 MB nén)</h2>
     <div class="note">Trang tĩnh này đọc được ngay; payload dữ liệu chỉ tải khi bạn tìm kiếm, mở một
-      điều luật hoặc bấm nút dưới đây. Giai đoạn 1 (~2,7 MB gzip): bảng điều luật + cạnh trích dẫn + từ vựng.
+      điều luật hoặc bấm nút dưới đây. Giai đoạn 1 (~2,3 MB nén): mục lục điều luật nén zstd (§140) + bảng điều luật + cạnh trích dẫn + từ vựng (gzip).
       Giai đoạn 2 (~31,5 MB): chỉ mục toàn văn (postings delta-varint, PDV1, gzip) + toàn văn 166 MB nén
       <b>zstd</b> (24,4 MB, giải nén bằng decoder JS thuần fzstd ngay trong trang — CDZ1, xem compare.html §103). Sau giải nén, dữ liệu
       chiếm ~310 MB trong bộ nhớ của tab.</div>
@@ -217,11 +217,17 @@ async function fetchZst(name, label) {
   return out.buffer;
 }
 
+// ZST38: law-meta.json ships as zstd (same fzstd path as corpus, §103);
+// any fetch/decode failure falls back to the original gzip file.
+async function fetchZstGz(name, label) {
+  try { return await fetchZst(name, label); } catch (e) { return await fetchGz(name, label); }
+}
+
 async function ensureStage1() {
   if (!stage1Promise) stage1Promise = (async () => {
     const t0 = performance.now();
     const [metaBuf, secBuf, edgeBuf, edgeInBuf, vocabBuf] = await Promise.all([
-      fetchGz("law-meta.json", "mục lục điều luật"), fetchGz("sections_cols.bin", "bảng sections"),
+      fetchZstGz("law-meta.json", "mục lục điều luật"), fetchGz("sections_cols.bin", "bảng sections"),
       fetchGz("edges_cols.bin", "cạnh trích dẫn ra"), fetchGz("edges_in_cols.bin", "cạnh trích dẫn vào"),
       fetchGz("vocab.json", "từ vựng FTS"),
     ]);
@@ -408,7 +414,7 @@ $("loadBtn").addEventListener("click", async () => {
   try {
     sizes = await (await fetch("payload_sizes.json")).json();
     totalGz = Object.values(sizes).reduce((a, s) => a + s.shipped, 0);
-  } catch (e) { totalGz = 34269655; }
+  } catch (e) { totalGz = 33853864; }
 })();
 </script>
 </body>
