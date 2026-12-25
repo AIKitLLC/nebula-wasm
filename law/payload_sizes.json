@@ -42,7 +42,8 @@
  },
  "postings_dv.bin": {
   "raw": 17924135,
-  "shipped": 7085034,
-  "gz": true
+  "shipped": 6631170,
+  "gz": false,
+  "zst": true
  }
 }
