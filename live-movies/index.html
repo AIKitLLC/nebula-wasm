@@ -114,6 +114,7 @@
 import init, { Engine } from "../rulite/rul_sqlite_wasm.js";
 import { buildLayout, buildPoints, topByVotes } from "./layout.mjs";
 import { parseViewState, encodeViewState, rangeOf } from "./viewstate.mjs";
+import { Decompress } from "../law/fzstd.mjs";
 
 const statEl = document.getElementById("querystat");
 let engine = null, totalRows = 0, bootMs = 0, lastBuildMs = 0;
@@ -163,14 +164,27 @@ function renderTop() {
 }
 
 async function loadTitles() {
+  // Wire copy is zstd (130.716 B, compare §153); fall back to gzip, then plain.
   try {
-    const res = await fetch("titles.json.gz");
-    if (!res.ok) throw new Error("gz " + res.status);
-    const stream = res.body.pipeThrough(new DecompressionStream("gzip"));
-    titlesArr = JSON.parse(await new Response(stream).text());
+    const res = await fetch("titles.json.zst");
+    if (!res.ok) throw new Error("zst " + res.status);
+    const zst = new Uint8Array(await res.arrayBuffer());
+    const chunks = []; const d = new Decompress((c) => chunks.push(c));
+    for (let i = 0; i < zst.length; i += 65536) d.push(zst.subarray(i, i + 65536), i + 65536 >= zst.length);
+    let total = 0; for (const c of chunks) total += c.length;
+    const raw = new Uint8Array(total); let off = 0;
+    for (const c of chunks) { raw.set(c, off); off += c.length; }
+    titlesArr = JSON.parse(new TextDecoder().decode(raw));
   } catch (e) {
-    try { titlesArr = await (await fetch("titles.json")).json(); }
-    catch (e2) { titlesArr = null; /* static global top-10 remains */ }
+    try {
+      const res = await fetch("titles.json.gz");
+      if (!res.ok) throw new Error("gz " + res.status);
+      const stream = res.body.pipeThrough(new DecompressionStream("gzip"));
+      titlesArr = JSON.parse(await new Response(stream).text());
+    } catch (e1) {
+      try { titlesArr = await (await fetch("titles.json")).json(); }
+      catch (e2) { titlesArr = null; /* static global top-10 remains */ }
+    }
   }
   renderTop();
   if (titleQuery) viewRev++; // re-apply a search typed before the sidecar landed
