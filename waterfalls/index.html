@@ -103,7 +103,23 @@ async function loadSidecar() {
 
 async function boot() {
   await init();
-  const [colsBuf, metaRes] = await Promise.all([gunzip("waterfalls_cols.bin.gz"), fetch("waterfalls_meta.json")]);
+  const [colsBuf, metaRes] = await Promise.all([
+    (async () => {
+      // Wire copy is zstd (184,866 B, compare §169); fall back to gzip.
+      try {
+        const resp = await fetch("waterfalls_cols.bin.zst");
+        if (!resp.ok) throw new Error("zst " + resp.status);
+        const zst = new Uint8Array(await resp.arrayBuffer());
+        const chunks = []; const d = new Decompress((c) => chunks.push(c));
+        for (let i = 0; i < zst.length; i += 65536) d.push(zst.subarray(i, i + 65536), i + 65536 >= zst.length);
+        let total = 0; for (const c of chunks) total += c.length;
+        const raw = new Uint8Array(total); let off = 0;
+        for (const c of chunks) { raw.set(c, off); off += c.length; }
+        return raw.buffer;
+      } catch (e) { /* fall through to gzip */ }
+      return gunzip("waterfalls_cols.bin.gz");
+    })(),
+    fetch("waterfalls_meta.json")]);
   meta = await metaRes.json();
   const dv = new DataView(colsBuf);
   N = Number(dv.getBigUint64(0, true));
