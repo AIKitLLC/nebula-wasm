@@ -41,8 +41,8 @@ cửa sổ cũ bị giải phóng — bộ nhớ bị chặn ở tối đa 2 Eng
 <canvas id="brightChart" width="768" height="84" style="width:768px;height:84px;image-rendering:auto;margin-top:12px"></canvas>
 <div class="stats mono" id="stats">Đang tải manifest + cửa sổ 0…</div>
 <div class="note">
-  <b>Số thật:</b> cửa sổ đầu trên đường truyền = <b>142.675 B</b> (gzip) thay vì 2.300.293 B nếu nạp cả
-  16 cửa sổ — byte khởi đầu giảm <b>16,1×</b>; toàn clip dạng cột u16 thô là 47.186.048 B.
+  <b>Số thật:</b> cửa sổ đầu trên đường truyền = <b>98.485 B</b> (zstd, §187; trước đó 142.675 B gzip) thay vì 1.567.409 B nếu nạp cả
+  16 cửa sổ — byte khởi đầu giảm <b>15,9×</b>; toàn clip dạng cột u16 thô là 47.186.048 B.
   Trung thực như các trang trước: đây là cơ sở dữ liệu khung hình truy vấn ngẫu nhiên được, không phải
   codec nén — MP4 của cùng clip là 1.013.166 B. Chi tiết đo: compare.html §44.<br>
   <a href="../" style="color:#8fb4ff">← Trang chính</a> ·
@@ -51,6 +51,7 @@ cửa sổ cũ bị giải phóng — bộ nhớ bị chặn ở tối đa 2 Eng
 </div>
 <script type="module">
 import init, { Engine } from "../rulite/rul_sqlite_wasm.js";
+import { Decompress } from "../law/fzstd.mjs";
 
 const W = 256, H = 144, PX = W * H, FPS = 20, FRAMES = 640, WIN = 40, NWIN = 16, MAXCACHE = 2;
 const cv = document.getElementById("cv");
@@ -72,10 +73,28 @@ const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[Math.
 
 async function fetchWindowBuffer(idx) {
   const info = manifest.windows[idx];
-  if (!("DecompressionStream" in window)) throw new Error("trình duyệt thiếu DecompressionStream để giải nén cửa sổ");
-  const blob = await (await fetch(info.file)).blob();
-  wireLoaded += blob.size;
-  return await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+  // ZST85 (compare §187): windows ship as zstd; decode with the shared fzstd
+  // module vendored for the law page. Falls back to the gzip file if the
+  // .zst fetch/decode fails.
+  try {
+    const buf = new Uint8Array(await (await fetch(info.file)).arrayBuffer());
+    if (!buf.length) throw new Error("empty zst window");
+    wireLoaded += buf.length;
+    const chunks = [];
+    const d = new Decompress((c) => chunks.push(c));
+    for (let i = 0; i < buf.length; i += 65536) d.push(buf.subarray(i, i + 65536), i + 65536 >= buf.length);
+    let total = 0; for (const c of chunks) total += c.length;
+    const raw = new Uint8Array(total); let off = 0;
+    for (const c of chunks) { raw.set(c, off); off += c.length; }
+    if (raw.length !== info.raw) throw new Error("zst window size mismatch");
+    return raw.buffer;
+  } catch (e) {
+    if (!("DecompressionStream" in window)) throw new Error("trình duyệt thiếu DecompressionStream để giải nén cửa sổ");
+    const gzFile = info.file.replace(/\.zst$/, ".gz");
+    const blob = await (await fetch(gzFile)).blob();
+    wireLoaded += blob.size;
+    return await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+  }
 }
 
 async function ensureWindow(idx) {
@@ -147,7 +166,7 @@ async function drawFrame(f) {
   tc.textContent = `frame ${f + 1}/${FRAMES} · ${(f / FPS).toFixed(2)}s / 32.00s · cửa sổ ${w + 1}/${NWIN}`;
   statsEl.innerHTML =
     `cửa sổ đã nạp: <b>${windowsLoaded}</b> · wire đã tải: <b>${wireLoaded.toLocaleString("en-US")} B</b> ` +
-    `(toàn clip nếu nạp hết: 2.300.293 B gz)<br>` +
+    `(toàn clip nếu nạp hết: 1.567.409 B zst)<br>` +
     `Engine đang giữ trong bộ nhớ: <b>${cache.size}</b> / tối đa ${MAXCACHE} · nạp cửa sổ gần nhất: <b>${lastLoadMs.toFixed(0)} ms</b><br>` +
     `query <b>slice_u16</b>: median(${sliceTimes.length}) <b>${median(sliceTimes).toFixed(3)} ms/frame</b> · boot (manifest + cửa sổ 0): <b>${bootMs.toFixed(0)} ms</b>`;
   // Prefetch the next window once we are in the second half of this one.
