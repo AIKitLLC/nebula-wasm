@@ -85,7 +85,7 @@ Bản đồ: 20.000 ván mẫu, cụm theo nhóm khai cuộc ECO trên cầu, m�
     <button id="b-last">⏭</button>
     <span id="ply">—</span>
   </div>
-  <div id="rstatus">Chọn một ván: nước đi chỉ tải khi mở ván (cửa sổ 4.096 ván ≈ 186 KB gz).</div>
+  <div id="rstatus">Chọn một ván: nước đi chỉ tải khi mở ván (cửa sổ 4.096 ván ≈ 175 KB zst (trung bình, §188)).</div>
 </div>
 <script>
   (function () {
@@ -211,11 +211,29 @@ const GLYPH = { 1: "♟", 2: "♞", 3: "♝", 4: "♜", 5: "♛", 6: "♚" };
 async function fetchWindow(w) {
   if (winCache.has(w)) return winCache.get(w);
   const t0 = performance.now();
-  const blob = await (await fetch(`moves/win_${String(w).padStart(3, "0")}.bin.gz`)).blob();
+  const name = `moves/win_${String(w).padStart(3, "0")}.bin`;
+  // ZST86 (compare §188): move windows ship as zstd; decode with the shared
+  // fzstd Decompress already imported for the cols boot. Fall back to the
+  // original gzip path verbatim if the .zst fetch/decode fails.
+  try {
+    const resp = await fetch(name + ".zst");
+    if (!resp.ok) throw new Error("zst " + resp.status);
+    const zst = new Uint8Array(await resp.arrayBuffer());
+    const chunks = []; const d = new Decompress((c) => chunks.push(c));
+    for (let i = 0; i < zst.length; i += 65536) d.push(zst.subarray(i, i + 65536), i + 65536 >= zst.length);
+    let total = 0; for (const c of chunks) total += c.length;
+    if (!total) throw new Error("empty zst window");
+    const buf = new Uint8Array(total); let off = 0;
+    for (const c of chunks) { buf.set(c, off); off += c.length; }
+    const entry = { buf, ms: performance.now() - t0, gz: zst.length, fmt: "zst" };
+    winCache.set(w, entry);
+    return entry;
+  } catch (e) { /* fall through to gzip */ }
+  const blob = await (await fetch(name + ".gz")).blob();
   const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
   const buf = new Uint8Array(await new Response(stream).arrayBuffer());
   const ms = performance.now() - t0;
-  const entry = { buf, ms, gz: blob.size };
+  const entry = { buf, ms, gz: blob.size, fmt: "gz" };
   winCache.set(w, entry);
   return entry;
 }
@@ -274,7 +292,7 @@ async function openGame(row) {
   const w = Math.floor(row / WIN);
   const wstart = engine.slice_values("games", w * WIN, w * WIN + 1, COL.off)[0];
   rstatus.textContent = `Đang tải cửa sổ nước đi ${w}…`;
-  const { buf, ms, gz } = await fetchWindow(w);
+  const { buf, ms, gz, fmt: wireFmt } = await fetchWindow(w);
   const bytes = buf.slice(off - wstart, off - wstart + nplies);
   // decode fully once to validate every index against the legal-move list
   const st = startState();
@@ -291,7 +309,7 @@ async function openGame(row) {
   stopPlay();
   showPly(0);
   rstatus.innerHTML = `Ván <b>#${row}</b> — ${meta.openings[opid]} (${eco}) · Trắng ${welo} vs Đen ${belo} · ${res} · ${nplies} ply.\n` +
-    `Cửa sổ ${w}: ${fmt(gz)} B gz tải trong <span class="ms">${ms.toFixed(0)} ms</span>; ván giải mã exact ${nplies} nước (1 byte/ply). Dùng ◀ ▶ hoặc nút play.`;
+    `Cửa sổ ${w}: ${fmt(gz)} B ${wireFmt} tải trong <span class="ms">${ms.toFixed(0)} ms</span>; ván giải mã exact ${nplies} nước (1 byte/ply). Dùng ◀ ▶ hoặc nút play.`;
 }
 
 let timer = null;
