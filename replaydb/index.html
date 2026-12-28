@@ -54,6 +54,7 @@
 </section>
 <script type="module">
 import { gunzipBytes } from "./src/package.js";
+import { Decompress } from "../law/fzstd.mjs";
 import { ReplayPlayer } from "./src/player.js";
 import { BlockDecoder } from "./src/codec.js";
 import { ThumbStrip } from "./src/thumbs.js";
@@ -65,8 +66,25 @@ const fmtClock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padS
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const pkg = await (await fetch("demo/sample.json")).json();
-const gz = new Uint8Array(await (await fetch(pkg.streamFile ? "demo/" + pkg.streamFile : "demo/sample.rdb.gz")).arrayBuffer());
-const stream = await gunzipBytes(gz);
+// ZST84 (compare §186): wire copy is zstd (80,522 B vs 704,441 B gzip, -88.6%);
+// decode with the shared fzstd module, fall back to the gzip file on any failure.
+async function loadStream() {
+  const gzName = pkg.streamFile || "sample.rdb.gz";
+  try {
+    const resp = await fetch("demo/" + gzName.replace(/\.gz$/, ".zst"));
+    if (!resp.ok) throw new Error("zst " + resp.status);
+    const zst = new Uint8Array(await resp.arrayBuffer());
+    const chunks = []; const d = new Decompress((c) => chunks.push(c));
+    for (let i = 0; i < zst.length; i += 65536) d.push(zst.subarray(i, i + 65536), i + 65536 >= zst.length);
+    let len = 0; for (const c of chunks) len += c.length;
+    const out = new Uint8Array(len); let off = 0;
+    for (const c of chunks) { out.set(c, off); off += c.length; }
+    return out;
+  } catch (e) { /* fall through to gzip */ }
+  const gz = new Uint8Array(await (await fetch("demo/" + gzName)).arrayBuffer());
+  return gunzipBytes(gz);
+}
+const stream = await loadStream();
 
 const rec = {
   id: "sample", title: pkg.context.title,
