@@ -1809,6 +1809,37 @@ fn parks_self_test() {
     println!("PARKS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Cathedrals: native self-test over the shipped cathedrals.bin ----
+// Contract of ../cathedrals/gen_cathedrals.py: exactly 1,505 points (ALL
+// unique Earth-globe cathedrals of the Wikidata SPARQL snapshot
+// 2026-12-28 after the documented dedupe) at TRUE lon/lat directions
+// on the R=7.5 sphere; sizes by inception-year tier {0.05, 0.17, 0.14,
+// 0.115, 0.09, 0.07}; alpha 0.55; colours exactly one of the 6 tier
+// colours.
+#[cfg(not(target_arch = "wasm32"))]
+fn cathedrals_self_test() {
+    let path = std::env::var("NEBULA_CATHEDRALS_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("cathedrals.bin readable");
+    let pts = parse_points_bin(&bytes).expect("cathedrals.bin parses");
+    assert_eq!(pts.len(), 1_505, "cathedral point count");
+    let cols: [(f32, f32, f32); 6] = [
+        (0.62, 0.62, 0.68), (1.00, 0.95, 1.00), (1.00, 0.75, 0.35),
+        (0.95, 0.55, 0.40), (0.35, 0.85, 0.95), (0.55, 0.95, 0.65),
+    ];
+    let sizes: [f32; 6] = [0.05, 0.17, 0.14, 0.115, 0.09, 0.07];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "cathedral radius {r}");
+        assert!(sizes.iter().any(|sz| (p.size - sz).abs() < 1e-6), "cathedral size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "cathedral alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "cathedral colour not a year-tier palette colour"
+        );
+    }
+    println!("CATHEDRALS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- UNESCO: native self-test over the shipped unesco.bin ----
 // Contract of ../unesco/gen_unesco.py: exactly 5,894 points (ALL
 // deduped Earth-globe UNESCO World Heritage items of the Wikidata
@@ -3761,6 +3792,9 @@ async fn main() {
         if std::env::var("NEBULA_PARKS_FILE").is_ok() {
             parks_self_test();
         }
+        if std::env::var("NEBULA_CATHEDRALS_FILE").is_ok() {
+            cathedrals_self_test();
+        }
         if std::env::var("NEBULA_UNESCO_FILE").is_ok() {
             unesco_self_test();
         }
@@ -3960,6 +3994,7 @@ async fn main() {
     let mut volcano_mode = false;
     let mut zoos_mode = false;
     let mut parks_mode = false;
+    let mut cathedrals_mode = false;
     let mut unesco_mode = false;
     let mut lighthouses_mode = false;
     let mut peaks_mode = false;
@@ -4151,6 +4186,14 @@ async fn main() {
                 }
                 None => (generate_points(), false),
             },
+            Err(_) => match macroquad::file::load_file("cathedrals.bin").await {
+                Ok(bytes) => match parse_points_bin(&bytes) {
+                    Some(pts) => {
+                        cathedrals_mode = true;
+                        (pts, true)
+                    }
+                    None => (generate_points(), false),
+                },
             Err(_) => match macroquad::file::load_file("parks.bin").await {
                 Ok(bytes) => match parse_points_bin(&bytes) {
                     Some(pts) => {
@@ -4357,6 +4400,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -4610,6 +4654,10 @@ async fn main() {
     }
     // Parks: true-position globe of radius 7.5 — same wide home.
     if parks_mode {
+        t_dist = 26.0;
+    }
+    // Cathedrals: true-position globe of radius 7.5 — same wide home.
+    if cathedrals_mode {
         t_dist = 26.0;
     }
     // UNESCO: true-position globe of radius 7.5 — same wide home.
@@ -5274,6 +5322,8 @@ async fn main() {
                     "NEBULA x Zoos"
                 } else if parks_mode {
                     "NEBULA x Parks"
+                } else if cathedrals_mode {
+                    "NEBULA x Cathedrals"
                 } else if ghcn_mode {
                     "NEBULA x GHCN"
                 } else if power_mode {
