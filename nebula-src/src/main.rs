@@ -1749,6 +1749,36 @@ fn volcano_self_test() {
     println!("VOLCANO TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- Zoos: native self-test over the shipped zoos.bin ----
+// Contract of ../zoos/gen_zoos.py: exactly 1,974 points (ALL unique
+// Earth-globe zoos of the Wikidata SPARQL snapshot 2026-12-28 after
+// the documented dedupe) at TRUE lon/lat directions on the R=7.5
+// sphere; sizes by inception-year tier {0.05, 0.17, 0.14, 0.115,
+// 0.09, 0.07}; alpha 0.55; colours exactly one of the 6 tier colours.
+#[cfg(not(target_arch = "wasm32"))]
+fn zoos_self_test() {
+    let path = std::env::var("NEBULA_ZOOS_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("zoos.bin readable");
+    let pts = parse_points_bin(&bytes).expect("zoos.bin parses");
+    assert_eq!(pts.len(), 1_974, "zoo point count");
+    let cols: [(f32, f32, f32); 6] = [
+        (0.62, 0.62, 0.68), (1.00, 0.95, 1.00), (1.00, 0.75, 0.35),
+        (0.95, 0.55, 0.40), (0.35, 0.85, 0.95), (0.55, 0.95, 0.65),
+    ];
+    let sizes: [f32; 6] = [0.05, 0.17, 0.14, 0.115, 0.09, 0.07];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "zoo radius {r}");
+        assert!(sizes.iter().any(|sz| (p.size - sz).abs() < 1e-6), "zoo size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "zoo alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "zoo colour not a year-tier palette colour"
+        );
+    }
+    println!("ZOOS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- UNESCO: native self-test over the shipped unesco.bin ----
 // Contract of ../unesco/gen_unesco.py: exactly 5,894 points (ALL
 // deduped Earth-globe UNESCO World Heritage items of the Wikidata
@@ -3695,6 +3725,9 @@ async fn main() {
         if std::env::var("NEBULA_VOLCANO_FILE").is_ok() {
             volcano_self_test();
         }
+        if std::env::var("NEBULA_ZOOS_FILE").is_ok() {
+            zoos_self_test();
+        }
         if std::env::var("NEBULA_UNESCO_FILE").is_ok() {
             unesco_self_test();
         }
@@ -3892,6 +3925,7 @@ async fn main() {
     let mut power_mode = false;
     let mut ghcn_mode = false;
     let mut volcano_mode = false;
+    let mut zoos_mode = false;
     let mut unesco_mode = false;
     let mut lighthouses_mode = false;
     let mut peaks_mode = false;
@@ -4083,6 +4117,14 @@ async fn main() {
                 }
                 None => (generate_points(), false),
             },
+            Err(_) => match macroquad::file::load_file("zoos.bin").await {
+                Ok(bytes) => match parse_points_bin(&bytes) {
+                    Some(pts) => {
+                        zoos_mode = true;
+                        (pts, true)
+                    }
+                    None => (generate_points(), false),
+                },
             Err(_) => match macroquad::file::load_file("ghcn.bin").await {
             Ok(bytes) => match parse_points_bin(&bytes) {
                 Some(pts) => {
@@ -4273,6 +4315,7 @@ async fn main() {
                     None => (generate_points(), false),
                 },
                 Err(_) => (generate_points(), false),
+            },
             },
             },
             },
@@ -4516,6 +4559,10 @@ async fn main() {
     }
     // Volcanoes: true-position globe of radius 7.5 — same wide home.
     if volcano_mode {
+        t_dist = 26.0;
+    }
+    // Zoos: true-position globe of radius 7.5 — same wide home.
+    if zoos_mode {
         t_dist = 26.0;
     }
     // UNESCO: true-position globe of radius 7.5 — same wide home.
@@ -5176,6 +5223,8 @@ async fn main() {
                     "NEBULA x Flight Routes"
                 } else if volcano_mode {
                     "NEBULA x Volcanoes"
+                } else if zoos_mode {
+                    "NEBULA x Zoos"
                 } else if ghcn_mode {
                     "NEBULA x GHCN"
                 } else if power_mode {
