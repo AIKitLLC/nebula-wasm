@@ -2276,6 +2276,38 @@ fn botanicalgardens_self_test() {
     println!("BOTANICALGARDENS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
+// ---- City Gates: native self-test over the shipped citygates.bin ----
+// Contract of ../citygates/gen_citygates.py: exactly 3,425 points
+// (ALL unique Earth-globe city gates of the Wikidata SPARQL snapshot
+// 2026-12-31 after the documented dedupe; 3,426 unique QIDs minus 1
+// blank-node-coordinate item) at TRUE lon/lat directions
+// on the R=7.5 sphere; sizes by inception-year tier {0.05, 0.17, 0.14,
+// 0.115, 0.09, 0.07}; alpha 0.55; colours exactly one of the 6 tier
+// colours.
+#[cfg(not(target_arch = "wasm32"))]
+fn citygates_self_test() {
+    let path = std::env::var("NEBULA_CITYGATES_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("citygates.bin readable");
+    let pts = parse_points_bin(&bytes).expect("citygates.bin parses");
+    assert_eq!(pts.len(), 3_425, "city gate point count");
+    let cols: [(f32, f32, f32); 6] = [
+        (0.62, 0.62, 0.68), (1.00, 0.95, 1.00), (1.00, 0.75, 0.35),
+        (0.95, 0.55, 0.40), (0.35, 0.85, 0.95), (0.55, 0.95, 0.65),
+    ];
+    let sizes: [f32; 6] = [0.05, 0.17, 0.14, 0.115, 0.09, 0.07];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "city gate radius {r}");
+        assert!(sizes.iter().any(|sz| (p.size - sz).abs() < 1e-6), "city gate size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "city gate alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "city gate colour not a year-tier palette colour"
+        );
+    }
+    println!("CITYGATES TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
 // ---- UNESCO: native self-test over the shipped unesco.bin ----
 // Contract of ../unesco/gen_unesco.py: exactly 5,894 points (ALL
 // deduped Earth-globe UNESCO World Heritage items of the Wikidata
@@ -4273,6 +4305,9 @@ async fn main() {
         if std::env::var("NEBULA_BOTANICALGARDENS_FILE").is_ok() {
             botanicalgardens_self_test();
         }
+        if std::env::var("NEBULA_CITYGATES_FILE").is_ok() {
+            citygates_self_test();
+        }
         if std::env::var("NEBULA_UNESCO_FILE").is_ok() {
             unesco_self_test();
         }
@@ -4487,6 +4522,7 @@ async fn main() {
     let mut clocktowers_mode = false;
     let mut amphitheatres_mode = false;
     let mut botanicalgardens_mode = false;
+    let mut citygates_mode = false;
     let mut unesco_mode = false;
     let mut lighthouses_mode = false;
     let mut peaks_mode = false;
@@ -4706,6 +4742,14 @@ async fn main() {
                 Ok(bytes) => match parse_points_bin(&bytes) {
                     Some(pts) => {
                         clocktowers_mode = true;
+                        (pts, true)
+                    }
+                    None => (generate_points(), false),
+                },
+            Err(_) => match macroquad::file::load_file("citygates.bin").await {
+                Ok(bytes) => match parse_points_bin(&bytes) {
+                    Some(pts) => {
+                        citygates_mode = true;
                         (pts, true)
                     }
                     None => (generate_points(), false),
@@ -5062,6 +5106,7 @@ async fn main() {
             },
             },
             },
+            },
             }
         }
     };
@@ -5332,6 +5377,10 @@ async fn main() {
     }
     // Botanical Gardens: true-position globe of radius 7.5 — same wide home.
     if botanicalgardens_mode {
+        t_dist = 26.0;
+    }
+    // City Gates: true-position globe of radius 7.5 — same wide home.
+    if citygates_mode {
         t_dist = 26.0;
     }
     // UNESCO: true-position globe of radius 7.5 — same wide home.
@@ -6026,6 +6075,8 @@ async fn main() {
                     "NEBULA x Amphitheatres"
                 } else if botanicalgardens_mode {
                     "NEBULA x Botanical Gardens"
+                } else if citygates_mode {
+                    "NEBULA x City Gates"
                 } else if ghcn_mode {
                     "NEBULA x GHCN"
                 } else if power_mode {
