@@ -2210,7 +2210,39 @@ fn clocktowers_self_test() {
             "clock tower colour not a year-tier palette colour"
         );
     }
+
     println!("CLOCKTOWERS TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
+}
+
+// ---- Amphitheatres: native self-test over the shipped amphitheatres.bin ----
+// Contract of ../amphitheatres/gen_amphitheatres.py: exactly 1,292 points
+// (ALL unique Earth-globe amphitheatres of the Wikidata SPARQL snapshot
+// 2026-12-31 after the documented dedupe) at TRUE lon/lat directions
+// on the R=7.5 sphere; sizes by inception-year tier {0.05, 0.17, 0.14,
+// 0.115, 0.09, 0.07}; alpha 0.55; colours exactly one of the 6 tier
+// colours.
+#[cfg(not(target_arch = "wasm32"))]
+fn amphitheatres_self_test() {
+    let path = std::env::var("NEBULA_AMPHITHEATRES_FILE").unwrap();
+    let bytes = std::fs::read(&path).expect("amphitheatres.bin readable");
+    let pts = parse_points_bin(&bytes).expect("amphitheatres.bin parses");
+    assert_eq!(pts.len(), 1_292, "amphitheatre point count");
+    let cols: [(f32, f32, f32); 6] = [
+        (0.62, 0.62, 0.68), (1.00, 0.95, 1.00), (1.00, 0.75, 0.35),
+        (0.95, 0.55, 0.40), (0.35, 0.85, 0.95), (0.55, 0.95, 0.65),
+    ];
+    let sizes: [f32; 6] = [0.05, 0.17, 0.14, 0.115, 0.09, 0.07];
+    for p in &pts {
+        let r = p.center.length();
+        assert!((r - 7.5).abs() <= 0.01, "amphitheatre radius {r}");
+        assert!(sizes.iter().any(|sz| (p.size - sz).abs() < 1e-6), "amphitheatre size {}", p.size);
+        assert!((p.color.a - 0.55).abs() < 1e-6, "amphitheatre alpha");
+        assert!(
+            cols.iter().any(|c| (p.color.r - c.0).abs() < 1e-6 && (p.color.g - c.1).abs() < 1e-6 && (p.color.b - c.2).abs() < 1e-6),
+            "amphitheatre colour not a year-tier palette colour"
+        );
+    }
+    println!("AMPHITHEATRES TEST PASS total={} first_size={:.3}", pts.len(), pts[0].size);
 }
 
 // ---- UNESCO: native self-test over the shipped unesco.bin ----
@@ -4204,6 +4236,9 @@ async fn main() {
         if std::env::var("NEBULA_CLOCKTOWERS_FILE").is_ok() {
             clocktowers_self_test();
         }
+        if std::env::var("NEBULA_AMPHITHEATRES_FILE").is_ok() {
+            amphitheatres_self_test();
+        }
         if std::env::var("NEBULA_UNESCO_FILE").is_ok() {
             unesco_self_test();
         }
@@ -4416,6 +4451,7 @@ async fn main() {
     let mut watertowers_mode = false;
     let mut obelisks_mode = false;
     let mut clocktowers_mode = false;
+    let mut amphitheatres_mode = false;
     let mut unesco_mode = false;
     let mut lighthouses_mode = false;
     let mut peaks_mode = false;
@@ -4635,6 +4671,14 @@ async fn main() {
                 Ok(bytes) => match parse_points_bin(&bytes) {
                     Some(pts) => {
                         clocktowers_mode = true;
+                        (pts, true)
+                    }
+                    None => (generate_points(), false),
+                },
+            Err(_) => match macroquad::file::load_file("amphitheatres.bin").await {
+                Ok(bytes) => match parse_points_bin(&bytes) {
+                    Some(pts) => {
+                        amphitheatres_mode = true;
                         (pts, true)
                     }
                     None => (generate_points(), false),
@@ -4968,6 +5012,7 @@ async fn main() {
             },
             },
             },
+            },
             }
             },
             },
@@ -5235,6 +5280,10 @@ async fn main() {
     }
     // Clock Towers: true-position globe of radius 7.5 — same wide home.
     if clocktowers_mode {
+        t_dist = 26.0;
+    }
+    // Amphitheatres: true-position globe of radius 7.5 — same wide home.
+    if amphitheatres_mode {
         t_dist = 26.0;
     }
     // UNESCO: true-position globe of radius 7.5 — same wide home.
@@ -5925,6 +5974,8 @@ async fn main() {
                     "NEBULA x Obelisks"
                 } else if clocktowers_mode {
                     "NEBULA x Clock Towers"
+                } else if amphitheatres_mode {
+                    "NEBULA x Amphitheatres"
                 } else if ghcn_mode {
                     "NEBULA x GHCN"
                 } else if power_mode {
