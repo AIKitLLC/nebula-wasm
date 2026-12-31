@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NEBULA × Marketplaces — 2315 marketplace Wikidata trên rulite WASM</title>
+<meta name="description" content="Wikidata (CC0, snapshot 2026-12-31): toàn bộ 2.315 marketplace trên Trái Đất sau dedupe được rulite WASM query trực tiếp trong trang (group_by quốc gia / bậc năm thành lập, lọc thành lập từ 1950 và trước 1900, tra tên kèm point() và link Wikidata theo QID); bản đồ 3D vẽ cả 2315 marketplace tại vị trí địa lý thật trên quả cầu do Rust + macroquad WASM vẽ, màu và cỡ điểm theo bậc năm thành lập.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #fallback {
+    display: none; color: #dfe6ff; background: #05060f;
+    font: 16px/1.5 system-ui, sans-serif; text-align: center;
+    padding: 15vh 24px 0;
+  }
+  #fallback h1 { font-size: 22px; margin: 0 0 8px; }
+  #panel {
+    position: fixed; left: 12px; bottom: 34px; z-index: 10; max-width: 430px; width: calc(100vw - 24px);
+    color: #cdd8ff; font: 13px/1.55 system-ui, sans-serif;
+    background: rgba(5,6,15,.85); border: 1px solid #26305e; border-radius: 8px; padding: 10px 12px;
+  }
+  #panel h2 { font-size: 13px; margin: 0 0 6px; color: #8fb4ff; font-weight: 600; }
+  #panel button {
+    background: #16204a; color: #cdd8ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 3px 9px; margin: 2px 3px 2px 0; cursor: pointer; font: 12.5px system-ui, sans-serif;
+  }
+  #panel button:hover { background: #1f2c63; }
+  #panel input {
+    background: #0a0f26; color: #eef2ff; border: 1px solid #2c3a75; border-radius: 6px;
+    padding: 4px 8px; width: 190px; font: 12.5px system-ui, sans-serif;
+  }
+  #out { margin-top: 7px; white-space: pre-wrap; word-break: break-word; min-height: 20px; max-height: 30vh; overflow-y: auto; }
+  #out .ms { color: #7ee2a8; }
+  .src { position: fixed; right: 12px; top: 10px; color: #8fb4ff; font: 13px/1.5 system-ui, sans-serif; opacity: .85; z-index: 10; text-align: right; }
+</style>
+</head>
+<body>
+<div id="fallback">
+  <h1>NEBULA needs WebGL</h1>
+  <p>Your browser could not create a WebGL context, so the marketplace map cannot start.<br>
+  Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration enabled.</p>
+</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div class="src">Dữ liệu: Wikidata (CC0 — dữ liệu cộng đồng, không có bảo chứng chính thức), truy vấn SPARQL marketplace (P31/P279* = Q330284 — gồm cả các lớp con của marketplace, có tọa độ P625), chụp 2026-12-31: 2.386 dòng thô / 2.317 QID duy nhất<br>
+Bản đồ: toàn bộ 2315 marketplace vẽ tại vị trí địa lý THẬT (kinh/vĩ độ lên quả cầu R 7,5); màu theo bậc năm thành lập (P571): thiếu năm = xám · trước 1800 = trắng · 1800–1899 = vàng · 1900–1949 = cam đỏ · 1950–1999 = xanh lơ · từ 2000 = xanh lục; cỡ điểm theo bậc (càng cổ càng lớn: 0,17 → 0,05) · Quy tắc dedupe (tất định, ghi rõ): mỗi QID lấy dòng ĐẦU TIÊN trả về (tọa độ/năm/quốc gia đầu tiên), sắp xếp theo số QID tăng dần; 2 mục bị loại vì tọa độ không phải Point Trái Đất thuần (cả 2 mục tọa độ là blank-node genid — Q30642182, Q97645044); năm thành lập thiếu ở 1.831 marketplace (sentinel −9999; phủ P571 20,9% trên 2.317 QID duy nhất — 484 mục có giá trị P571 và cả 484 đều đọc được năm; trên 2.315 hàng cuối có 484 mục có năm đọc được = 20,9%); quốc gia thiếu ở 26 mục; 463 mục không có nhãn tiếng Anh nên nhãn hiển thị chính là mã QID · Khác các demo P31-trực-tiếp trước: truy vấn này dùng P31/P279* (theo cả lớp con) như Synagogues/Breweries — ghi rõ để số đếm khớp probe · Trung thực về P571: một số ít mục mang năm của công trình tiền thân tại cùng địa điểm — số liệu là “năm Wikidata ghi”, không phải niên biểu đã kiểm chứng · Neo kiểm chứng: Grand Bazaar (Turkey) — P571 năm 1455 trong snapshot · kéo để xoay</div>
+<div id="panel">
+  <h2>rulite LIVE — query 2315 marketplace Wikidata ngay trong trang</h2>
+  <div>
+    <button id="b-country">Theo quốc gia (top)</button>
+    <button id="b-etier">Theo bậc năm thành lập</button>
+    <button id="b-1950">Thành lập từ 1950</button>
+    <button id="b-1900">Thành lập trước 1900</button>
+  </div>
+  <div style="margin-top:6px">
+    <input id="q" placeholder="Tên marketplace, ví dụ Grand Bazaar…">
+    <button id="b-lookup">Tra marketplace</button>
+  </div>
+  <div id="out">Đang tải rulite WASM + dữ liệu marketplace…</div>
+</div>
+<script>
+  (function () {
+    var ok = false;
+    try {
+      var c = document.createElement('canvas');
+      ok = !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { ok = false; }
+    if (!ok) {
+      document.getElementById('glcanvas').style.display = 'none';
+      document.getElementById('fallback').style.display = 'block';
+      window.__nebulaNoWebGL = true;
+    }
+  })();
+</script>
+<script src="../mq_js_bundle.js"></script>
+<script>if (!window.__nebulaNoWebGL) { load("../nebula.wasm"); }</script>
+<a href="../" style="position:fixed;left:12px;bottom:10px;color:#8fb4ff;font:13px system-ui,sans-serif;opacity:.8;text-decoration:none;z-index:10">← NEBULA galaxy</a>
+<script type="module">
+import init, { Engine } from "../rulite/rul_sqlite_wasm.js";
+import { Decompress } from "../law/fzstd.mjs";
+
+const out = document.getElementById("out");
+const fmt = (n) => n.toLocaleString("vi-VN");
+let engine = null, meta = null, N = 0, sidecar = null;
+// engine columns: 0 = rowid (added by the page), then the shipped cols
+const C = { ctry: 1, tier: 2, year: 3, lat: 4, lon: 5, qid: 6 };
+const TIER_NAMES = ["thiếu năm thành lập", "trước 1800", "1800–1899", "1900–1949", "1950–1999", "từ 2000"];
+
+function timed(label, fn) {
+  const t0 = performance.now();
+  const r = fn();
+  const ms = performance.now() - t0;
+  return { r, html: `${label} <span class="ms">${ms.toFixed(3)} ms</span>` };
+}
+
+async function gunzip(url) {
+  const blob = await (await fetch(url)).blob();
+  const stream = blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).arrayBuffer();
+}
+
+// Sidecar ships as zstd from day one (compare §206); decode with the fzstd module
+// vendored for the law page (shared, like ../nebula.wasm and ../rulite/).
+// Falls back to the gzip file if the .zst fetch/decode fails.
+async function loadSidecar() {
+  try {
+    const buf = new Uint8Array(await (await fetch("marketplaces_sidecar.json.zst")).arrayBuffer());
+    const chunks = [];
+    const d = new Decompress((c) => chunks.push(c));
+    for (let i = 0; i < buf.length; i += 65536) d.push(buf.subarray(i, i + 65536), i + 65536 >= buf.length);
+    let total = 0; for (const c of chunks) total += c.length;
+    const raw = new Uint8Array(total); let off = 0;
+    for (const c of chunks) { raw.set(c, off); off += c.length; }
+    return JSON.parse(new TextDecoder().decode(raw));
+  } catch (e) {
+    return JSON.parse(new TextDecoder().decode(await gunzip("marketplaces_sidecar.json.gz")));
+  }
+}
+
+async function boot() {
+  await init();
+  const [colsBuf, metaRes] = await Promise.all([
+    (async () => {
+      // Wire copy is zstd (43.196 B, compare §207); fall back to gzip.
+      try {
+        const resp = await fetch("marketplaces_cols.bin.zst");
+        if (!resp.ok) throw new Error("zst " + resp.status);
+        const zst = new Uint8Array(await resp.arrayBuffer());
+        const chunks = []; const d = new Decompress((c) => chunks.push(c));
+        for (let i = 0; i < zst.length; i += 65536) d.push(zst.subarray(i, i + 65536), i + 65536 >= zst.length);
+        let total = 0; for (const c of chunks) total += c.length;
+        const raw = new Uint8Array(total); let off = 0;
+        for (const c of chunks) { raw.set(c, off); off += c.length; }
+        return raw.buffer;
+      } catch (e) { /* fall through to gzip */ }
+      return gunzip("marketplaces_cols.bin.gz");
+    })(),
+    fetch("marketplaces_meta.json")]);
+  meta = await metaRes.json();
+  const dv = new DataView(colsBuf);
+  N = Number(dv.getBigUint64(0, true));
+  engine = new Engine();
+  engine.create_table("marketplace");
+  const t0 = performance.now();
+  const rowids = new Float64Array(N);
+  for (let i = 0; i < N; i++) rowids[i] = i;
+  engine.add_column("marketplace", rowids);
+  for (let c = 0; c < 6; c++) {
+    engine.add_column("marketplace", new Float64Array(colsBuf, 8 + c * N * 8, N));
+  }
+  engine.build_pk_index("marketplace", 0);
+  const loadMs = performance.now() - t0;
+  const s = meta.showcase;
+  out.innerHTML = `Đã nạp <b>${fmt(N)}</b> marketplace Wikidata (CC0, snapshot 2026-12-31; từ ${fmt(meta.sparql_rows)} dòng SPARQL thô, ${fmt(meta.unique_qids)} QID duy nhất, loại ${fmt(meta.excluded_non_earth)} mục tọa độ không phải Point Trái Đất) vào rulite (${loadMs.toFixed(1)} ms): ` +
+    `<b>${fmt(meta.country_counts["United States"])}</b> ở Mỹ · <b>${fmt(meta.year_ge_1950)}</b> marketplace thành lập từ 1950 · <b>${fmt(meta.year_lt_1900)}</b> thành lập trước 1900 (có năm ghi) · ` +
+    `năm thành lập thiếu ở <b>${fmt(meta.year_missing)}</b> mục. Neo kiểm chứng: <b>${s.name}</b> (${s.qid}, năm P571 ${s.inception_year < -9000 ? "không ghi (thiếu)" : fmt(s.inception_year)}, vĩ ${s.lat} / kinh ${s.lon}). Bản đồ 3D phía trên vẽ toàn bộ ${fmt(meta.rendered)} marketplace tại vị trí thật. Chọn một query:`;
+}
+
+document.getElementById("b-country").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by quốc gia:", () => engine.group_by("marketplace", C.ctry, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [meta.country_names[k] || ("?" + k), r.counts[i]]).sort((a, b) => b[1] - a[1]);
+  out.innerHTML = html + `\n${fmt(r.keys.length)} mục quốc gia (gồm “unknown” = ${fmt(meta.country_counts.unknown || 0)} mục Wikidata không ghi quốc gia P17). Top 12:\n` +
+    pairs.slice(0, 12).map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-etier").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("group_by bậc năm thành lập:", () => engine.group_by("marketplace", C.tier, 0));
+  const pairs = Array.from(r.keys).map((k, i) => [`bậc ${k} — ${TIER_NAMES[k] || k}`, r.counts[i]]).sort((a, b) => a[0].localeCompare(b[0]));
+  out.innerHTML = html + `\n${fmt(r.keys.length)} bậc năm thành lập (năm theo P571 như Wikidata ghi; ${fmt(meta.year_missing)} mục thiếu năm):\n` +
+    pairs.map(([k, v]) => `${k}: ${fmt(v)}`).join("\n");
+};
+document.getElementById("b-1950").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter thành lập từ 1950:", () =>
+    engine.filter_count_sum("marketplace", C.year, "gt", 1949.9999, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} marketplace thành lập từ năm 1950 (năm theo P571 như Wikidata ghi, snapshot 2026-12-31).`;
+};
+document.getElementById("b-1900").onclick = () => {
+  if (!engine) return;
+  const { r, html } = timed("filter thành lập trước 1900:", () =>
+    engine.filter_count_sum("marketplace", C.year, "lt", 1899.9999, 0)[0] - engine.filter_count_sum("marketplace", C.year, "lt", -9000, 0)[0]);
+  out.innerHTML = html + `\n<b>${fmt(r)}</b> / ${fmt(N)} marketplace có năm thành lập ghi trước 1900; năm thành lập thiếu ở <b>${fmt(meta.year_missing)}</b> mục nên các mục đó không lọt vào bộ lọc này. Neo kiểm chứng: Grand Bazaar (Q505954) — P571 năm 1455.`;
+};
+document.getElementById("b-lookup").onclick = async () => {
+  if (!engine || !meta) return;
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  if (!q) return;
+  if (!sidecar) {
+    out.textContent = "Đang tải danh sách 2315 marketplace (chỉ lần đầu)…";
+    sidecar = await loadSidecar();
+  }
+  const hits = [];
+  for (let i = 0; i < sidecar.length && hits.length < 6; i++) {
+    const s = sidecar[i];
+    if (s[0].toLowerCase().includes(q) || s[3].toLowerCase() === q) hits.push(i);
+  }
+  if (!hits.length) { out.textContent = `Không thấy "${q}" trong 2315 marketplace của snapshot 2026-12-31.`; return; }
+  out.innerHTML = "";
+  for (const i of hits) {
+    const sc = sidecar[i];
+    const grow = sc[4];
+    const { r, html } = timed(`point() marketplace #${grow}:`, () => ({
+      ctry: engine.point("marketplace", grow, C.ctry), tier: engine.point("marketplace", grow, C.tier),
+      year: engine.point("marketplace", grow, C.year),
+      lat: engine.point("marketplace", grow, C.lat), lon: engine.point("marketplace", grow, C.lon),
+      qid: engine.point("marketplace", grow, C.qid),
+    }));
+    const div = document.createElement("div");
+    div.innerHTML = `${html}\n<b>${sc[0]}</b>\n` +
+      `quốc gia ${meta.country_names[r.ctry] || r.ctry} · năm thành lập ${r.year < -9000 ? "không rõ (Wikidata không ghi P571)" : fmt(r.year)} · vĩ ${r.lat}, kinh ${r.lon}` +
+      `\nXem trên Wikidata: <a href="https://www.wikidata.org/wiki/Q${r.qid}" target="_blank" rel="noopener" style="color:#8fb4ff">Q${r.qid} ↗</a>`;
+    out.appendChild(div);
+  }
+};
+
+boot().catch((e) => { out.textContent = "Panel rulite lỗi tải: " + e.message + " (bản đồ vẫn chạy)."; });
+</script>
+</body>
+</html>
